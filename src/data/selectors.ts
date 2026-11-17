@@ -250,7 +250,7 @@ export function toDisplayClient(
     const alreadyPaid = paymentsByJobId[j.id as string] || 0;
     return sum + Math.max(0, total - alreadyPaid);
   }, 0);
-  const lastService = (lastJob?.service_name || nextJob?.service_name || '—') as string;
+  const lastService = (lastJob?.service_name || nextJob?.service_name || wrapUp[wrapUp.length - 1]?.service_name || '—') as string;
 
   const recurrence = ai.recurrence ?? null;
   const tags: string[] = Array.isArray(row.tags) ? [...row.tags] : [];

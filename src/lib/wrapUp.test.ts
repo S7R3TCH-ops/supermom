@@ -78,6 +78,11 @@ describe('toDisplayClient: next vs needs wrap-up', () => {
     expect(d.needsWrapUp[0].date).toBe('Nov 10');
   });
 
+  it('client whose only job is stale keeps its service label (not "No jobs yet")', () => {
+    const d = toDisplayClient(client, [{ ...past, service_name: 'Cleaning' }] as any, {}, NOW)!;
+    expect(d.service).toBe('Cleaning');
+  });
+
   it('future Scheduled job is still next', () => {
     const d = toDisplayClient(client, [future] as any, {}, NOW)!;
     expect(d.next).toBe('Nov 20');

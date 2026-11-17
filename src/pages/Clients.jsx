@@ -69,6 +69,13 @@ const ClientCard = memo(function ClientCard({ c, T, mode, onPress, onBook }) {
 
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 3, flexShrink: 0 }}>
           {c.owed && c.amt && <AmtCell amount={c.amt} size={13} />}
+          {c.needsWrapUp.length > 0 && (
+            // Past-dated but still Scheduled: not an upcoming appt, so it never shows as "Next".
+            // One job shows its date; several show a count (oldest date would mislead).
+            <div style={{ fontFamily: T.font, fontSize: 11, fontWeight: 700, color: T.status.attention.text, textAlign: 'right' }}>
+              Needs wrap-up ({c.needsWrapUp.length === 1 ? c.needsWrapUp[0].date : `${c.needsWrapUp.length} jobs`})
+            </div>
+          )}
           {c.next !== '—' && (
             <div style={{ fontFamily: T.font, fontSize: 11, color: T.inkMuted, textAlign: 'right' }}>Next: {c.next}</div>
           )}

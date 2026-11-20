@@ -4,6 +4,7 @@ import { useAppTheme } from '../../context/AppThemeContext';
 import { SectionLabel } from '../ui/typography';
 import { fetchJobById, recordPayment, fetchOutstandingJobsForClient } from '../../data/jobsRepo';
 import { addJobsToInvoice } from '../../data/invoicesRepo';
+import { billingClientId, isBilledElsewhere } from '../../lib/billTo';
 import { computeJobTotal } from '../../lib/financialMath';
 import { useBusiness } from '../../data/useData';
 import { notifyDataChangedNow } from '../../data/events';
@@ -33,6 +34,9 @@ export default function PostJobSheet({ jobId, onClose }) {
   useFocusTrap(sheetRef, true, onClose);
   useBackClose(true, onClose);
   const [job, setJob] = useState(null);
+  // Who owes for this visit: the Bill-To company (name resolved by fetchJobById) or the service client.
+  const billedElsewhere = isBilledElsewhere(job);
+  const billName = (billedElsewhere ? job?.billing_client_name : null) || job?.client_name;
   const [loading, setLoading] = useState(true);
   const [fetchErr, setFetchErr] = useState(null);
   const [method, setMethod] = useState('Cash');
@@ -167,8 +171,8 @@ export default function PostJobSheet({ jobId, onClose }) {
                 setPayStatus('paid');
               }
             });
-          if (j?.client_id && business?.id) {
-            getClientCreditBalance(business.id, j.client_id)
+          if (billingClientId(j) && business?.id) {
+            getClientCreditBalance(business.id, billingClientId(j))
               .then(bal => { if (alive) setAvailableCredit(bal); })
               .catch(() => { if (alive) setAvailableCredit(0); });
           }
@@ -217,7 +221,13 @@ export default function PostJobSheet({ jobId, onClose }) {
     setPhase('checking');
     triggerHaptic('success');
     try {
-      const outstanding = await fetchOutstandingJobsForClient(job.client_id, jobId);
+      // Billed to a company: this visit waits for that company's period invoice, so there
+      // is nothing to bundle or settle on the service client's account.
+      if (isBilledElsewhere(job)) {
+        setPhase('nudge');
+        return;
+      }
+      const outstanding = await fetchOutstandingJobsForClient(billingClientId(job), jobId);
       if (ps !== 'Paid' && ps !== 'Partial') {
         if (outstanding.length > 0) {
           setClientOutstanding(outstanding);
@@ -227,7 +237,7 @@ export default function PostJobSheet({ jobId, onClose }) {
           setPhase('nudge');
         }
       } else {
-        const clientCredit = await getClientCreditBalance(business.id, job.client_id);
+        const clientCredit = await getClientCreditBalance(business.id, billingClientId(job));
         const spill = Math.min(currentSurplus, Math.max(0, clientCredit));
         if (spill > 0.009) {
           let jobsWithOwing = outstanding;
@@ -548,7 +558,7 @@ export default function PostJobSheet({ jobId, onClose }) {
         ) : isSurplusSpillover ? (
           /* ── Surplus spillover panel ── */
           (() => {
-            const clientName = job?.client_name || 'This client';
+            const clientName = billName || 'This client';
             const totalPaidOnJob = recordedPaidAmt + alreadyPaid;
             const { allocations, leftoverCredit, lines, appliedTotal } = splitSurplusToJobs(clientOutstanding, surplusAmount);
 
@@ -602,7 +612,7 @@ export default function PostJobSheet({ jobId, onClose }) {
                       applyingSpilloverRef.current = true;
                       setSurplusSpilloverBusy(true);
                       try {
-                        const res = await applyCreditToJobs(business.id, job.client_id, allocations);
+                        const res = await applyCreditToJobs(business.id, billingClientId(job), allocations);
                         if (res.totalApplied > 0.009) {
                           setAppliedReceipt({
                             amount: res.totalApplied,
@@ -655,10 +665,10 @@ export default function PostJobSheet({ jobId, onClose }) {
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: '24px 20px', gap: 0 }}>
             <div style={{ marginBottom: 20 }}>
               <div style={{ fontFamily: T.serif, fontSize: 20, fontWeight: 500, color: T.ink, marginBottom: 6 }}>
-                {job?.client_name || 'This client'} has other open invoices
+                {billName || 'This client'} has other open invoices
               </div>
               <div style={{ fontSize: 13, color: T.inkMuted, lineHeight: 1.45 }}>
-                Add these to the same invoice, so {job?.client_name || 'the client'} gets one bill?
+                Add these to the same invoice, so {billName || 'the client'} gets one bill?
               </div>
             </div>
 
@@ -722,7 +732,7 @@ export default function PostJobSheet({ jobId, onClose }) {
                       setBundleBusy(true);
                       try {
                         await addJobsToInvoice(invoiceId, ids);
-                        toast.success(`Done: these jobs are on ${job?.client_name || 'the client'}'s invoice now. You don't need to add them again.`);
+                        toast.success(`Done: these jobs are on ${billName || 'the client'}'s invoice now. You don't need to add them again.`);
                         notifyDataChangedNow();
                       } catch (err) {
                         toast.error(err.message || 'Failed to add jobs to invoice.');
@@ -766,9 +776,14 @@ export default function PostJobSheet({ jobId, onClose }) {
             <div style={{ fontSize: 48 }}>✓</div>
             <div>
               <div style={{ fontFamily: T.serif, fontSize: 22, fontWeight: 500, color: T.ink, marginBottom: 6 }}>
-                {savedPs === 'Paid' ? 'Receipt ready!' : savedPs === 'Partial' ? 'Payment saved!' : 'Invoice ready!'}
+                {billedElsewhere ? 'Visit saved!' : savedPs === 'Paid' ? 'Receipt ready!' : savedPs === 'Partial' ? 'Payment saved!' : 'Invoice ready!'}
               </div>
-              {invoiceId && (
+              {billedElsewhere && (
+                <div style={{ fontSize: 14, color: T.inkMuted, lineHeight: 1.4 }}>
+                  This visit is billed to {billName || 'the company'}. It goes on their invoice when you create it from their profile.
+                </div>
+              )}
+              {invoiceId && !billedElsewhere && (
                 <div style={{ fontSize: 14, color: T.inkMuted, lineHeight: 1.4 }}>
                   {savedPs === 'Paid'
                     ? `Want to send the receipt to ${job?.client_name || 'the client'}?`
@@ -808,7 +823,7 @@ export default function PostJobSheet({ jobId, onClose }) {
                       setAppliedReceipt(null);
                       setSurplusNotice(movedAmt);
                       notifyDataChangedNow();
-                      toast.success(`Moved back: $${movedAmt.toFixed(2)} is now credit for ${job?.client_name || 'the client'}'s next job.`);
+                      toast.success(`Moved back: $${movedAmt.toFixed(2)} is now credit for ${billName || 'the client'}'s next job.`);
                     } catch (err) {
                       toast.error(err.message || 'Failed to move credit back.');
                     } finally {
@@ -843,11 +858,11 @@ export default function PostJobSheet({ jobId, onClose }) {
                 width: '100%',
                 maxWidth: 400,
               }}>
-                ${surplusNotice.toFixed(2)} extra saved as credit for {job?.client_name || 'the client'}'s next job.
+                ${surplusNotice.toFixed(2)} extra saved as credit for {billName || 'the client'}'s next job.
               </div>
             )}
 
-            {invoiceId ? (
+            {invoiceId && !billedElsewhere ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%' }}>
                 <button
                   type="button"

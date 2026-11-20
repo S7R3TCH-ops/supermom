@@ -9,6 +9,7 @@ import { useKeyboardFocus } from '../../hooks/useKeyboardFocus';
 import { useToast } from '../../context/ToastContext';
 import { notifyDataChanged } from '../../data/useData';
 import GrabBar from '../ui/GrabBar';
+import CompanyToggleFields from '../ui/CompanyToggleFields';
 import { normalizePhone } from '../../lib/phone';
 
 const STATUS_OPTIONS = [
@@ -29,6 +30,9 @@ export default function NewClientSheet({ onClose, onCreated }) {
   useFocusTrap(sheetRef, true, onClose);
   useBackClose(true, onClose);
 
+  const [isCompany, setIsCompany] = useState(false);
+  const [company, setCompany] = useState('');
+  const [unit, setUnit] = useState('');
   const [first, setFirst] = useState('');
   const [last, setLast] = useState('');
   const [phone, setPhone] = useState('');
@@ -71,13 +75,16 @@ export default function NewClientSheet({ onClose, onCreated }) {
   async function submit(e) {
     e.preventDefault();
     if (submittingRef.current) return;
-    if (!first.trim()) { setErr('First name required'); return; }
+    if (isCompany ? !company.trim() : !first.trim()) { setErr(isCompany ? 'Company name required' : 'First name required'); return; }
     submittingRef.current = true;
     setBusy(true); setErr('');
     try {
       const created = await createClient({
         first_name: first.trim(),
         last_name: last.trim() || null,
+        // Only sent for companies / when filled, so ordinary clients write exactly what they did before.
+        ...(isCompany ? { company_name: company.trim() } : {}),
+        ...(unit.trim() ? { unit_number: unit.trim() } : {}),
         phone: normalizePhone(phone),
         email: email.trim() || null,
         street: street.trim() || null,
@@ -97,7 +104,7 @@ export default function NewClientSheet({ onClose, onCreated }) {
         },
       });
       notifyDataChanged();
-      toast.success(`${first.trim()} added!`);
+      toast.success(`${(isCompany ? company : first).trim()} added!`);
       scrollMainToTop();
       if (onCreated) onCreated(created);
       onClose();
@@ -152,13 +159,17 @@ export default function NewClientSheet({ onClose, onCreated }) {
           flexDirection: 'column',
           gap: 12,
         }}>
+          <CompanyToggleFields
+            T={T} mode={mode} idPrefix="nc" on={isCompany} onToggle={setIsCompany}
+            company={company} onCompany={setCompany} inputStyle={input} labelStyle={label}
+          />
           <div style={{ display: 'flex', gap: 8 }}>
             <div style={{ flex: 1 }}>
-              <label htmlFor="nc-first" style={label}>First name *</label>
-              <input id="nc-first" required className="sm-input" style={input} value={first} onChange={e => setFirst(e.target.value)} />
+              <label htmlFor="nc-first" style={label}>{isCompany ? 'Contact first name' : 'First name *'}</label>
+              <input id="nc-first" required={!isCompany} className="sm-input" style={input} value={first} onChange={e => setFirst(e.target.value)} />
             </div>
             <div style={{ flex: 1 }}>
-              <label htmlFor="nc-last" style={label}>Last name</label>
+              <label htmlFor="nc-last" style={label}>{isCompany ? 'Contact last name' : 'Last name'}</label>
               <input id="nc-last" className="sm-input" style={input} value={last} onChange={e => setLast(e.target.value)} />
             </div>
           </div>
@@ -173,6 +184,10 @@ export default function NewClientSheet({ onClose, onCreated }) {
           <div>
             <label htmlFor="nc-street" style={label}>Street</label>
             <input id="nc-street" className="sm-input" style={input} value={street} onChange={e => setStreet(e.target.value)} placeholder="Street address" />
+          </div>
+          <div>
+            <label htmlFor="nc-unit" style={label}>Unit / apt</label>
+            <input id="nc-unit" className="sm-input" style={input} value={unit} onChange={e => setUnit(e.target.value)} placeholder="e.g. 4 or Suite 200" />
           </div>
           <div>
             <label htmlFor="nc-city" style={label}>City</label>

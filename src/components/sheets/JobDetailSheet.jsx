@@ -6,12 +6,14 @@ import { useAppTheme } from '../../context/AppThemeContext';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useKeyboardFocus } from '../../hooks/useKeyboardFocus';
-import { fetchJobById, updateJob, softDeleteJob, cancelJob, hardDeleteJob, revertJobToPreCompletion, setJobNoteResolved, fetchClientUnpaidBalance } from '../../data/jobsRepo';
+import { fetchJobById, updateJob, setJobBillTo, softDeleteJob, cancelJob, hardDeleteJob, revertJobToPreCompletion, setJobNoteResolved, fetchClientUnpaidBalance } from '../../data/jobsRepo';
 import { isNoteOpen, isNoteDone } from '../../lib/noteState';
 import { markJobWorkerPaid } from '../../data/jobWorkersRepo';
 import { getJobIssuedCredit, reclassifyToTip, moveCreditBackFromJob } from '../../data/creditsRepo';
 import { recalcInvoiceTotal } from '../../data/invoicesRepo';
 import { openInvoice } from '../../lib/openInvoice';
+import { isBilledElsewhere } from '../../lib/billTo';
+import BillToPicker from '../ui/BillToPicker';
 import { deriveJobStage, getPolicyMessage, validateJobDraft, buildFinancialPatch, isHoursLocked, resolveBillableHours } from '../../lib/jobDraftPolicy';
 import { useAuth } from '../../context/AuthContext';
 import { notifyDataChanged, useBusiness, useServices, useWorkers } from '../../data/useData';
@@ -206,17 +208,20 @@ export default function JobDetailSheet({ jobId, onClose }) {
     }
   }, [job?.client_id, business]);
 
+  const billedAway = isBilledElsewhere(job);
+
   // Deterministic watch-for line: unpaid balance from this client's other
   // completed jobs (never AI-generated — design doc §3.1/§4). Recomputed
   // whenever the job or client changes.
   useEffect(() => {
-    if (!job?.client_id) { setPriorUnpaid(null); return; }
+    // A company-billed job's prior balance is the company's, not this client's: no door-step ask.
+    if (!job?.client_id || billedAway) { setPriorUnpaid(null); return; }
     let alive = true;
     fetchClientUnpaidBalance(job.client_id, job.id, business)
       .then(bal => { if (alive) setPriorUnpaid(bal); })
       .catch(() => { if (alive) setPriorUnpaid(null); });
     return () => { alive = false; };
-  }, [job?.client_id, job?.id, business]);
+  }, [job?.client_id, billedAway, job?.id, business]);
 
   function showToast(msg, ok = true) {
     if (ok) toast.success(msg);
@@ -360,6 +365,16 @@ export default function JobDetailSheet({ jobId, onClose }) {
         delete nextAiContext.drive_to_live;
       }
 
+      // Bill To moves through its own path (updateJob's series scopes skip Completed jobs and
+      // would also leave an emptied per-job invoice behind). Done first: if the move is
+      // refused (job already emailed / on a period invoice), nothing else gets saved.
+      const billToChanged = (form.bill_to_client_id || null) !== (job.bill_to_client_id || null);
+      let billToSkipped = [];
+      if (billToChanged) {
+        const res = await setJobBillTo(job.id, form.bill_to_client_id || null, job.template_id ? (form.billToScope || 'this') : 'this');
+        billToSkipped = res.skipped;
+      }
+
       await updateJob(job.id, {
         scheduled_date:  form.scheduled_date,
         scheduled_time:  form.scheduled_time,
@@ -381,9 +396,11 @@ export default function JobDetailSheet({ jobId, onClose }) {
         }, business),
         ai_context: nextAiContext,
       }, action);
-      if (invoiceId) await recalcInvoiceTotal(invoiceId);
+      if (invoiceId && !billToChanged) await recalcInvoiceTotal(invoiceId);
       setShowSeriesPicker(false);
-      showToast('Job updated');
+      showToast(billToSkipped.length > 0
+        ? `Job updated. ${billToSkipped.length} earlier visit${billToSkipped.length === 1 ? ' was' : 's were'} left on the old Bill to (already sent or invoiced).`
+        : 'Job updated');
     } catch (e) { setMutErr(e.message || String(e)); toast.error(e.message || String(e)); setBusy(false); }
   }
 
@@ -432,6 +449,8 @@ export default function JobDetailSheet({ jobId, onClose }) {
       worker_pay:      job.worker_pay != null ? String(job.worker_pay) : '',
       worker_paid:     job.worker_paid ?? false,
       tax_enabled:     job.tax_enabled ?? (business?.tax_enabled ?? false),
+      bill_to_client_id: job.bill_to_client_id || '',
+      billToScope:     'this',
     });
     setEditMode(true);
   }
@@ -648,7 +667,11 @@ function ReadMode({
 
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
           <Pill bg={statusC.bg} border={statusC.border} color={statusC.color} T={T}>{job.job_status}</Pill>
-          <Pill bg={payC.bg} border={payC.border} color={payC.color} T={T}>{payKey || 'Unpaid'}</Pill>
+          {isBilledElsewhere(job) && !payKey ? (
+            <Pill bg={T.card} border={T.cardBorder} color={T.inkSub} T={T}>Billed to {job.billing_client_name || 'company'}</Pill>
+          ) : (
+            <Pill bg={payC.bg} border={payC.border} color={payC.color} T={T}>{payKey || 'Unpaid'}</Pill>
+          )}
         </div>
 
         {invoiceId && (
@@ -691,6 +714,7 @@ function ReadMode({
         <InfoCard T={T}>
           <Row T={T} label="Date" value={fmtDate(job.scheduled_date)} />
           <Row T={T} label="Time" value={timeRange} />
+          {isBilledElsewhere(job) && <Row T={T} label="Billed to" value={job.billing_client_name || 'Company'} />}
           <Row T={T} label="Pricing" value={job.pricing_type || '—'} last={!job.worker_name && !job.distance_to_km && !job.distance_home_km} />
           {(job.distance_to_km != null || job.distance_home_km != null) && (
             <Row
@@ -713,7 +737,7 @@ function ReadMode({
         {issuedCredit && (
           <InfoCard T={T}>
             <div style={{ fontFamily: T.font, fontSize: 12.5, color: T.ink, marginBottom: 8 }}>
-              ✦ This job included <strong>${Number(issuedCredit.amount).toFixed(2)}</strong> credited to {job.client_name}'s account.
+              ✦ This job included <strong>${Number(issuedCredit.amount).toFixed(2)}</strong> credited to {job.billing_client_name || job.client_name}'s account.
             </div>
             <Btn onClick={onReclassifyToTip} disabled={reclassifyBusy} bg={T.card} border={`1px solid ${T.cardBorder}`} color={T.inkSub} T={T}>
               {reclassifyBusy ? 'Working…' : 'Mark as a tip instead'}
@@ -724,7 +748,7 @@ function ReadMode({
         {creditPaidTotal > 0.009 && (
           <InfoCard T={T}>
             <div style={{ fontFamily: T.font, fontSize: 12.5, color: T.ink, fontWeight: 700, marginBottom: 8 }}>
-              Paid <strong>${creditPaidTotal.toFixed(2)}</strong> from {job.client_name || 'client'}'s credit
+              Paid <strong>${creditPaidTotal.toFixed(2)}</strong> from {job.billing_client_name || job.client_name || 'client'}'s credit
             </div>
             <Btn
               onClick={async () => {
@@ -1131,6 +1155,21 @@ function EditMode({ job, stage, form, setForm, services, workers, business, T, m
             {services.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
         </Field>
+        {job.job_status !== 'Cancelled' && (
+          <Field T={T} label="Bill to">
+            <BillToPicker
+              T={T}
+              serviceClientId={job.client_id}
+              serviceClientName={job.client_name}
+              value={form.bill_to_client_id || ''}
+              onChange={v => set('bill_to_client_id', v)}
+              hasSeries={!!job.template_id}
+              changed={(form.bill_to_client_id || '') !== (job.bill_to_client_id || '')}
+              scope={form.billToScope || 'this'}
+              onScopeChange={v => set('billToScope', v)}
+            />
+          </Field>
+        )}
         <SectionDivider label="Financials" T={T} />
         <Field T={T} label="Pricing">
           <div style={{ display: 'flex', gap: 6 }}>

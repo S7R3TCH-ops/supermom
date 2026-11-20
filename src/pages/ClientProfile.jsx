@@ -14,6 +14,7 @@ import { archiveClientJobs } from '../data/jobsRepo';
 import { getClientCreditBalance, getClientCreditHistory } from '../data/creditsRepo';
 import { useAuth } from '../context/AuthContext';
 import { EmptyActivity, EmptySchedule } from '../components/ui/Illustrations';
+import PeriodInvoiceSheet from '../components/sheets/PeriodInvoiceSheet';
 
 function formatDate(dateStr) {
   if (!dateStr) return '';
@@ -44,6 +45,7 @@ export default function ClientProfile() {
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [hardDeleteConfirm, setHardDeleteConfirm] = useState(false);
   const [hardDeleteBusy, setHardDeleteBusy] = useState(false);
+  const [periodSheetOpen, setPeriodSheetOpen] = useState(false);
   const [creditBalance, setCreditBalance] = useState(0);
   const [creditHistory, setCreditHistory] = useState([]);
 
@@ -227,6 +229,11 @@ export default function ClientProfile() {
             >
               {client.name}
             </Title>
+            {client.isCompany && client.contactName && (
+              <div style={{ fontFamily: T.font, fontSize: 12, color: mode === 'dark' ? 'rgba(255,255,255,0.75)' : T.inkSub, marginBottom: 5 }}>
+                Contact: {client.contactName}
+              </div>
+            )}
             <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
               {client.vip && (
                 <span style={{
@@ -661,16 +668,16 @@ export default function ClientProfile() {
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontFamily: T.serif, fontSize: 13.5, fontWeight: 500, color: T.ink, letterSpacing: '-0.2px' }}>{h.service}</div>
-                  <div style={{ fontFamily: T.font, fontSize: 10.5, color: T.inkMuted, marginTop: 2 }}>{h.duration}</div>
+                  <div style={{ fontFamily: T.font, fontSize: 10.5, color: T.inkMuted, marginTop: 2 }}>{h.duration}{h.serviceFor ? ` · for ${h.serviceFor}` : ''}</div>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
-                  <AmtCell amount={privacyOn ? '•••' : h.amt} size={13} color={h.status === 'paid' ? T.ink : h.status === 'partial' ? T.amberFg : T.pink} />
+                  <AmtCell amount={privacyOn ? '•••' : h.amt} size={13} color={h.status === 'paid' || h.status === 'billed' ? T.ink : h.status === 'partial' ? T.amberFg : T.pink} />
                   <span style={{
-                    background: h.status === 'paid' ? T.greenBg : h.status === 'partial' ? T.amberBg : T.pinkTint,
-                    color:      h.status === 'paid' ? T.greenFg : h.status === 'partial' ? T.amberFg : T.pink,
+                    background: h.status === 'paid' ? T.greenBg : h.status === 'partial' ? T.amberBg : h.status === 'billed' ? T.cardBorder : T.pinkTint,
+                    color:      h.status === 'paid' ? T.greenFg : h.status === 'partial' ? T.amberFg : h.status === 'billed' ? T.inkSub : T.pink,
                     borderRadius: 5, padding: '1px 6px',
                     fontFamily: T.font, fontSize: 8.5, fontWeight: 700, letterSpacing: '0.4px', textTransform: 'uppercase',
-                  }}>{h.status === 'paid' ? 'Paid ✓' : h.status === 'partial' ? 'Partial' : 'Unpaid'}</span>
+                  }}>{h.status === 'paid' ? 'Paid ✓' : h.status === 'partial' ? 'Partial' : h.status === 'billed' ? `Billed to ${h.billedTo || 'company'}` : 'Unpaid'}</span>
                 </div>
               </button>
             ))
@@ -678,6 +685,19 @@ export default function ClientProfile() {
         </div>
 
         {/* Invoices */}
+        {client.isCompany && (
+          <button
+            type="button"
+            onClick={() => setPeriodSheetOpen(true)}
+            style={{
+              width: '100%', minHeight: 48, marginBottom: 14, borderRadius: 12, border: 'none',
+              background: T.pink, color: 'white', fontFamily: T.font, fontSize: 14, fontWeight: 700,
+              cursor: 'pointer', boxShadow: '0 4px 12px rgba(233,30,106,0.3)',
+            }}
+          >
+            Create invoice for a month
+          </button>
+        )}
         {clientInvoices.length > 0 && (
           <>
             <SectionLabel>Invoices</SectionLabel>
@@ -826,6 +846,13 @@ export default function ClientProfile() {
 
         <div style={{ height: 8 }} />
       </div>
+      {periodSheetOpen && (
+        <PeriodInvoiceSheet
+          company={{ id, name: client.name }}
+          onClose={() => setPeriodSheetOpen(false)}
+          onCreated={invoiceId => navigate(`/i/${invoiceId}`)}
+        />
+      )}
     </div>
   );
 }

@@ -14,7 +14,7 @@ function assertWrote(data, op) {
 
 // Narrow select for list queries — drops phone2, referral_source, created_at (not accessed by UI).
 // fetchClientById keeps * for full profile/edit views.
-const SELECT_LIST = 'id, first_name, last_name, email, phone, street, city, province, postal_code, status, notes, access_info, tags, ai_context, pending_note, pending_note_source_job_id';
+const SELECT_LIST = 'id, first_name, last_name, company_name, unit_number, email, phone, street, city, province, postal_code, status, notes, access_info, tags, ai_context, pending_note, pending_note_source_job_id';
 
 export async function fetchClients() {
   const businessId = await getCurrentBusinessId();
@@ -28,6 +28,21 @@ export async function fetchClients() {
     .order('first_name', { ascending: true });
   if (error) throw error;
   return data ?? [];
+}
+
+// Company clients (Bill-To targets) for the job sheets' "Bill to" picker.
+export async function fetchCompanyClients() {
+  const businessId = await getCurrentBusinessId();
+  if (!businessId) return [];
+  const { data, error } = await supabase
+    .from('clients')
+    .select('id, first_name, last_name, company_name')
+    .eq('business_id', businessId)
+    .not('company_name', 'is', null)
+    .is('deleted_at', null)
+    .order('company_name', { ascending: true });
+  if (error) throw error;
+  return (data ?? []).filter(c => (c.company_name ?? '').trim());
 }
 
 export async function fetchClientById(id) {
@@ -81,7 +96,22 @@ export async function fetchClientByContact({ email, first_name, last_name, phone
   return (sameName || []).find(c => c.phone && phoneDigits(c.phone) === want) || null;
 }
 
-export async function createClient(payload) {
+/**
+ * Company clients (Bill-To): first_name is NOT NULL and holds the contact person. When
+ * "This is a company" is on and the contact name is blank, save first_name = company_name
+ * so the insert/update never fails. A blank company_name is stored as NULL (not a company).
+ * Payloads that don't mention company_name are returned untouched.
+ */
+export function normalizeCompanyFields(payload) {
+  if (!payload || !('company_name' in payload)) return payload;
+  const company = String(payload.company_name ?? '').trim();
+  const out = { ...payload, company_name: company || null };
+  if (company && !String(out.first_name ?? '').trim()) out.first_name = company;
+  return out;
+}
+
+export async function createClient(rawPayload) {
+  const payload = normalizeCompanyFields(rawPayload);
   const businessId = await getCurrentBusinessId();
   if (!businessId) throw new Error('No active business — switch to a business viewpoint first');
 
@@ -100,7 +130,8 @@ export async function createClient(payload) {
   return data;
 }
 
-export async function updateClient(id, patch) {
+export async function updateClient(id, rawPatch) {
+  const patch = normalizeCompanyFields(rawPatch);
   const businessId = await getCurrentBusinessId();
   const { data, error } = await supabase
     .from('clients')
@@ -163,12 +194,50 @@ export async function softDeleteClient(id) {
 
 export async function hardDeleteClient(clientId) {
   const businessId = await getCurrentBusinessId();
+
+  // A company that other clients' jobs are billed to (or that has its own invoices)
+  // cannot be hard-deleted: the DB FK is ON DELETE RESTRICT, and the invoices are the
+  // business's billing record. Check first so nothing is half-deleted. (Soft delete is fine.)
+  const [{ count: billedJobs, error: billedErr }, { count: periodInvoices, error: invErr }] = await Promise.all([
+    supabase.from('jobs').select('id', { count: 'exact', head: true })
+      .eq('bill_to_client_id', clientId).eq('business_id', businessId),
+    supabase.from('invoices').select('id', { count: 'exact', head: true })
+      .eq('client_id', clientId).eq('kind', 'period').eq('business_id', businessId),
+  ]);
+  if (billedErr) throw billedErr;
+  if (invErr) throw invErr;
+  if ((billedJobs ?? 0) > 0) {
+    throw new Error("Can't delete this client: other clients' jobs are billed to them. Archive them instead, or move those jobs to a different Bill to first.");
+  }
+  if ((periodInvoices ?? 0) > 0) {
+    throw new Error("Can't delete this client: they have period invoices. Archive them instead.");
+  }
+
   const { data: jobs, error: jobsErr } = await supabase
     .from('jobs')
     .select('id')
     .eq('client_id', clientId)
     .eq('business_id', businessId);
   if (jobsErr) throw jobsErr;
+
+  // Same protection from the service-client side: jobs sitting on a company's period
+  // invoice are part of that invoice's record, so they can't be hard-deleted out from under it.
+  const ownJobIds = (jobs ?? []).map(j => j.id);
+  if (ownJobIds.length > 0) {
+    const { data: links, error: linksErr } = await supabase.from('invoice_jobs')
+      .select('invoice_id').in('job_id', ownJobIds).eq('business_id', businessId);
+    if (linksErr) throw linksErr;
+    const linkedInvoiceIds = [...new Set((links ?? []).map(l => l.invoice_id))];
+    if (linkedInvoiceIds.length > 0) {
+      const { count, error: kindErr } = await supabase.from('invoices').select('id', { count: 'exact', head: true })
+        .in('id', linkedInvoiceIds).eq('kind', 'period').neq('status', 'Void').eq('business_id', businessId);
+      if (kindErr) throw kindErr;
+      if ((count ?? 0) > 0) {
+        throw new Error("Can't delete this client: some of their jobs are on a company's invoice. Archive them instead.");
+      }
+    }
+  }
+
   for (const job of jobs ?? []) {
     const { error: payErr } = await supabase.from('payments').delete().eq('job_id', job.id).eq('business_id', businessId);
     if (payErr) throw payErr;

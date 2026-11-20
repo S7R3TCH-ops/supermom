@@ -89,3 +89,80 @@ describe('toDisplayJob — credit_paid', () => {
     expect(d2.credit_paid).toBe(0);
   });
 });
+
+// --- Bill-To (v0.13.122) -------------------------------------------------------------
+
+const completedUnpaid = (id: string, extra: Record<string, unknown> = {}) => ({
+  id, client_id: 'katie', bill_to_client_id: null, job_status: 'Completed', payment_status: '',
+  pricing_type: 'Flat', flat_rate: 100, scheduled_at: '2026-10-05T14:00:00Z', service_name: 'Cleaning', ...extra,
+});
+
+describe('toDisplayClient — bill-to', () => {
+  const katie = { id: 'katie', first_name: 'Kate', last_name: 'Doe' };
+  const co = { id: 'co', first_name: 'Sam', last_name: 'Roe', company_name: 'Acme Ltd' };
+  const jobs = [
+    completedUnpaid('own'),
+    completedUnpaid('billed', { bill_to_client_id: 'co' }),
+    completedUnpaid('billed2', { bill_to_client_id: 'co' }),
+  ];
+  const names = { katie: 'Kate Doe', co: 'Acme Ltd' };
+
+  it('the service client owes only the jobs not billed elsewhere, and sees the others as billed', () => {
+    const d = toDisplayClient(katie, jobs as never, {}, names)!;
+    expect(d.owed).toBe(true);
+    expect(d.amt).toBe('$100.00');
+    const byId = Object.fromEntries(d.history.map(h => [h.id, h]));
+    expect(byId.own.status).toBe('unpaid');
+    expect(byId.billed.status).toBe('billed');
+    expect(byId.billed.billedTo).toBe('Acme Ltd');
+    expect(d.stats.totalBilled).toBe(100);
+  });
+
+  it('a client whose every job is billed elsewhere owes nothing', () => {
+    const d = toDisplayClient(katie, [jobs[1], jobs[2]] as never, {}, names)!;
+    expect(d.owed).toBe(false);
+    expect(d.amt).toBe('');
+  });
+
+  it('the company owes the jobs billed to it and sees whose they are', () => {
+    const d = toDisplayClient(co, [jobs[1], jobs[2]] as never, {}, names)!;
+    expect(d.owed).toBe(true);
+    expect(d.amt).toBe('$200.00');
+    expect(d.history[0].status).toBe('unpaid');
+    expect(d.history[0].billedTo).toBeNull();
+    expect(d.history[0].serviceFor).toBe('Kate Doe');
+    expect(d.isCompany).toBe(true);
+    expect(d.name).toBe('Acme Ltd');
+    expect(d.contactName).toBe('Sam Roe');
+  });
+
+  it('partial payments reduce what the company owes', () => {
+    const d = toDisplayClient(co, [jobs[1], jobs[2]] as never, { billed: 100 }, names)!;
+    expect(d.amt).toBe('$100.00');
+  });
+
+  it('formats the street with the unit', () => {
+    const d = toDisplayClient({ id: 'x', first_name: 'A', street: '123 Main St', unit_number: '4', city: 'Georgetown' }, [], {}, {})!;
+    expect(d.address).toBe('4-123 Main St, Georgetown');
+  });
+});
+
+describe('toDisplayJob — billing client', () => {
+  const lookup = {
+    katie: toDisplayClient({ id: 'katie', first_name: 'Kate' }, [])!,
+    co: toDisplayClient({ id: 'co', first_name: 'Sam', company_name: 'Acme Ltd' }, [])!,
+  };
+  it('exposes the billing client when billed elsewhere', () => {
+    const d = toDisplayJob({ id: 'j', client_id: 'katie', bill_to_client_id: 'co' } as never, lookup)!;
+    expect(d.client_name).toBe('Kate');
+    expect(d.billed_elsewhere).toBe(true);
+    expect(d.billing_client_id).toBe('co');
+    expect(d.billing_client_name).toBe('Acme Ltd');
+  });
+  it('is the service client when there is no bill-to', () => {
+    const d = toDisplayJob({ id: 'j', client_id: 'katie', bill_to_client_id: null } as never, lookup)!;
+    expect(d.billed_elsewhere).toBe(false);
+    expect(d.billing_client_id).toBe('katie');
+    expect(d.billing_client_name).toBe('Kate');
+  });
+});

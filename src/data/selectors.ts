@@ -5,6 +5,8 @@
 
 import { computeJobTotal, JobInput } from '../lib/financialMath';
 import { fmtMoney } from '../lib/money';
+import { billingClientId, isBilledElsewhere } from '../lib/billTo.js';
+import { streetLine } from '../lib/address.js';
 
 const PALETTE = [
   '#FC4693', '#8B5CF6', '#06B6D4', '#F59E0B', '#22C55E', '#EC4899',
@@ -17,6 +19,8 @@ export interface ClientRow {
   id: string;
   first_name?: string | null;
   last_name?: string | null;
+  company_name?: string | null;
+  unit_number?: string | null;
   phone?: string | null;
   email?: string | null;
   street?: string | null;
@@ -82,6 +86,8 @@ export interface UpcomingJobItem {
   amt: string;
   job_status: string;
   payment_status: string;
+  billedTo: string | null;
+  serviceFor: string | null;
 }
 
 export interface HistoryJobItem {
@@ -90,8 +96,12 @@ export interface HistoryJobItem {
   service: string | undefined;
   duration: string;
   amt: string;
-  status: 'paid' | 'partial' | 'unpaid';
+  status: 'paid' | 'partial' | 'unpaid' | 'billed';
   job_status: string;
+  /** Company this visit is billed to (shown on the service client's profile). */
+  billedTo: string | null;
+  /** Service client name (shown on the company's profile for jobs it pays for). */
+  serviceFor: string | null;
 }
 
 export interface DisplayClient {
@@ -110,6 +120,9 @@ export interface DisplayClient {
   next: string;
   amt: string;
   owed: boolean;
+  isCompany: boolean;
+  /** Contact person for a company client (first/last name), '' otherwise. */
+  contactName: string;
   tags: string[];
   note: string;
   pendingNote: string;
@@ -137,6 +150,10 @@ export interface DisplayJob {
   raw: JobInput;
   client_id: string | null;
   client_name: string;
+  /** Who owes the money: the Bill-To company when set, else the service client. */
+  billing_client_id: string | null;
+  billing_client_name: string;
+  billed_elsewhere: boolean;
   client_init: string;
   client_color: string;
   address: string;
@@ -178,10 +195,19 @@ function hashStr(s: string | null | undefined): number {
   return Math.abs(h);
 }
 
+// A company client shows its company name everywhere a client name is listed;
+// the first/last name fields then hold the contact person.
 export function clientDisplayName(row: ClientRow): string {
+  const company = (row.company_name ?? '').trim();
+  if (company) return company;
   const a = (row.first_name ?? '').trim();
   const b = (row.last_name ?? '').trim();
   return [a, b].filter(Boolean).join(' ') || 'Unnamed';
+}
+
+function contactPersonName(row: ClientRow): string {
+  if (!(row.company_name ?? '').trim()) return '';
+  return [(row.first_name ?? '').trim(), (row.last_name ?? '').trim()].filter(Boolean).join(' ');
 }
 
 function clientInit(row: ClientRow): string {
@@ -196,10 +222,15 @@ function clientColor(row: ClientRow): string {
 // Combine a client row + their job rows into the display object the UI consumes.
 // `jobs` should be all jobs for this client (already decorated by jobsRepo).
 // `paymentsByJobId` maps jobId → total amount paid (for Partial balance calculation).
+// `jobs` = every job this client appears on: their own (service) jobs AND jobs billed to
+// them. Owing / billed totals count only jobs this client is the billing client for
+// (Bill-To, v0.13.122); history/upcoming show both, labelled. `clientNames` maps a client
+// id → display name, used for the "Billed to X" / "for X" labels.
 export function toDisplayClient(
   row: ClientRow,
   jobs: JobInput[] = [],
-  paymentsByJobId: PaymentsByJobId = {}
+  paymentsByJobId: PaymentsByJobId = {},
+  clientNames: Record<string, string> = {}
 ): DisplayClient | null {
   if (!row) return null;
   const ai = row.ai_context || {};
@@ -218,7 +249,21 @@ export function toDisplayClient(
 
   const lastJob = past[0];
   const nextJob = future[future.length - 1];
-  const unpaidJobs = jobsAny.filter(j =>
+  // Jobs this client owes for. A job with no client info at all counts as theirs.
+  const owesHere = (j: JobInput & Record<string, unknown>) => {
+    const b = billingClientId(j);
+    return b == null || b === row.id;
+  };
+  const billedJobs = jobsAny.filter(owesHere);
+  const billedPast = past.filter(owesHere);
+  // Billed to some OTHER client (on a company's own profile its jobs are not "billed away").
+  const billedAway = (j: JobInput & Record<string, unknown>) =>
+    isBilledElsewhere(j) && billingClientId(j) !== row.id;
+  const billedToName = (j: JobInput & Record<string, unknown>): string | null =>
+    billedAway(j) ? (clientNames[billingClientId(j) as string] ?? 'another client') : null;
+  const serviceForName = (j: JobInput & Record<string, unknown>): string | null =>
+    j.client_id && j.client_id !== row.id ? (clientNames[j.client_id as string] ?? 'another client') : null;
+  const unpaidJobs = billedJobs.filter(j =>
     j?.job_status === 'Completed' &&
     (j?.payment_status == null || j?.payment_status === '' || j?.payment_status === 'Partial')
   );
@@ -245,7 +290,9 @@ export function toDisplayClient(
     color: clientColor(row),
     phone: row.phone ?? '',
     email: row.email ?? '',
-    address: [row.street, row.city, row.province, row.postal_code].filter(Boolean).join(', '),
+    address: [streetLine(row.street, row.unit_number), row.city, row.province, row.postal_code].filter(Boolean).join(', '),
+    isCompany: !!(row.company_name ?? '').trim(),
+    contactName: contactPersonName(row),
     vip: !!ai.vip,
     recurrence: recurrence ?? null,
     service: lastService,
@@ -266,10 +313,10 @@ export function toDisplayClient(
     },
     stats: {
       jobsTotal: sorted.length,
-      revenueYtd: past.reduce((sum, j) => sum + computeJobTotal(j), 0),
-      totalBilled: past.reduce((sum, j) => sum + computeJobTotal(j), 0),
-      avgPerJob: past.length > 0
-        ? past.reduce((sum, j) => sum + computeJobTotal(j), 0) / past.length
+      revenueYtd: billedPast.reduce((sum, j) => sum + computeJobTotal(j), 0),
+      totalBilled: billedPast.reduce((sum, j) => sum + computeJobTotal(j), 0),
+      avgPerJob: billedPast.length > 0
+        ? billedPast.reduce((sum, j) => sum + computeJobTotal(j), 0) / billedPast.length
         : 0,
       lastVisit: lastJob ? fmtShortDate(lastJob.scheduled_at as string) : '—',
     },
@@ -284,6 +331,8 @@ export function toDisplayClient(
         amt: fmtMoney(computeJobTotal(j)),
         job_status: (j?.job_status as string) || 'Scheduled',
         payment_status: (j?.payment_status as string) || '',
+        billedTo: billedToName(j),
+        serviceFor: serviceForName(j),
       };
     }),
     history: past.map(j => ({
@@ -294,8 +343,14 @@ export function toDisplayClient(
               : j?.estimated_hours ? fmtDur(Number(j.estimated_hours) * 60)
               : '—',
       amt: fmtMoney(computeJobTotal(j)),
-      status: j?.payment_status === 'Paid' ? 'paid' : j?.payment_status === 'Partial' ? 'partial' : 'unpaid',
+      // Billed to a company and not yet paid: neutral "Billed to X", not a red "Unpaid".
+      status: j?.payment_status === 'Paid' ? 'paid'
+        : j?.payment_status === 'Partial' ? 'partial'
+        : billedAway(j) ? 'billed'
+        : 'unpaid',
       job_status: (j?.job_status as string) || 'Completed',
+      billedTo: billedToName(j),
+      serviceFor: serviceForName(j),
     })),
   };
 }
@@ -314,12 +369,18 @@ export function toDisplayJob(
 ): DisplayJob | null {
   if (!jobRow) return null;
   const c = clientLookup[jobRow.client_id as string] || null;
+  const billingId = billingClientId(jobRow);
+  const billedElsewhere = isBilledElsewhere(jobRow);
+  const billingClient = billedElsewhere ? (clientLookup[billingId as string] || null) : c;
   const workers: JobWorkerRow[] = Array.isArray(jobRow.workers) ? jobRow.workers as JobWorkerRow[] : [];
   return {
     id: jobRow.id as string,
     raw: jobRow,
     client_id: (jobRow.client_id as string) ?? null,
     client_name: c ? c.name : 'Unknown',
+    billing_client_id: billingId,
+    billing_client_name: billingClient ? billingClient.name : 'Unknown',
+    billed_elsewhere: billedElsewhere,
     client_init: c ? c.init : '?',
     client_color: c ? c.color : '#888',
     address: c ? c.address : '',

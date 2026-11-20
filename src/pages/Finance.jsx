@@ -359,7 +359,8 @@ export default function Finance() {
         const total = computeJobTotal(j);
         const paid = j.amount_paid || 0;
         const owing = Math.max(0, total - Math.min(paid, total));
-        return { ...j.raw, client_name: j.client_name, total: owing };
+        // Receivables are owed by the billing client (the Bill-To company when set).
+        return { ...j.raw, client_name: j.billing_client_name || j.client_name, total: owing };
       }),
     [completedPeriodJobs],
   );
@@ -423,8 +424,9 @@ export default function Finance() {
     if (!completedPeriodJobs.length) return [];
     const byClient = {};
     completedPeriodJobs.forEach(j => {
-      const id = j.client_id || 'unknown';
-      if (!byClient[id]) byClient[id] = { id, name: j.client_name || 'Unknown', revenue: 0, jobs: 0 };
+      // Revenue belongs to whoever is billed for the work (the Bill-To company when set).
+      const id = j.billing_client_id || j.client_id || 'unknown';
+      if (!byClient[id]) byClient[id] = { id, name: j.billing_client_name || j.client_name || 'Unknown', revenue: 0, jobs: 0 };
       byClient[id].revenue += computeJobSubtotal(j);
       byClient[id].jobs++;
     });

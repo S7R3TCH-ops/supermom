@@ -8,6 +8,8 @@ import { initRealtime, stopRealtime } from './realtime';
 import { getBusinessProfile, updateBusinessProfile, getCurrentBusinessId } from './currentBusiness';
 import { notifyDataChanged } from './events';
 import { fetchInvoices, fetchInvoicesByClientId } from './invoicesRepo';
+import { billingClientId } from '../lib/billTo';
+import { clientDisplayName } from './selectors';
 import { supabase } from '../lib/supabase';
 import { queryClient } from '../lib/queryClient';
 import { useEffect } from 'react';
@@ -44,7 +46,9 @@ export function useClients() {
   paymentRows.forEach(p => {
     paymentsByJobId[p.job_id] = (paymentsByJobId[p.job_id] || 0) + Number(p.amount || 0);
   });
-  const display = rows.map(r => toDisplayClient(r, jobs.filter(j => j.client_id === r.id), paymentsByJobId));
+  const clientNames = Object.fromEntries(rows.map(r => [r.id, clientDisplayName(r)]));
+  // A client's jobs = the ones they're the service client for + the ones billed to them.
+  const display = rows.map(r => toDisplayClient(r, jobs.filter(j => j.client_id === r.id || billingClientId(j) === r.id), paymentsByJobId, clientNames));
   return { clients: display, raw: rows, jobs, loading, error, refresh: refetch };
 }
 
@@ -56,12 +60,13 @@ export function useClient(id) {
       const bid = await getBusinessProfile().catch(() => null);
       if (!bid) return { row: null, jobs: [], paymentRows: [] };
       const businessId = bid.id || await getCurrentBusinessId();
-      const [c, js, pmtResult] = await Promise.all([
+      const [c, js, pmtResult, allClients] = await Promise.all([
         fetchClientById(id),
         fetchJobsByClientId(id),
         supabase.from('payments').select('job_id, amount').eq('business_id', businessId).eq('is_void', false),
+        fetchClients().catch(() => []),
       ]);
-      return { row: c, jobs: js, paymentRows: pmtResult.data || [] };
+      return { row: c, jobs: js, paymentRows: pmtResult.data || [], clientNames: Object.fromEntries((allClients || []).map(r => [r.id, clientDisplayName(r)])) };
     },
   });
 
@@ -72,7 +77,7 @@ export function useClient(id) {
   paymentRows.forEach(p => {
     paymentsByJobId[p.job_id] = (paymentsByJobId[p.job_id] || 0) + Number(p.amount || 0);
   });
-  const display = row ? toDisplayClient(row, jobs, paymentsByJobId) : null;
+  const display = row ? toDisplayClient(row, jobs, paymentsByJobId, data?.clientNames ?? {}) : null;
   return { client: display, raw: row, jobs, loading, error, refresh: refetch };
 }
 

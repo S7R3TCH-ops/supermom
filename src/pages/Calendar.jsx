@@ -581,10 +581,14 @@ const AgendaCard = memo(function AgendaCard({ T, mode, privacyOn, job, isNext, i
   const isPartial = job.isPartial;
   const isUnpaidCompleted = job.isUnpaidCompleted;
   const isCancelled = job.isCancelled;
+  // Completed but billed to a company (waiting on its period invoice): neutral "Billed to X",
+  // not a red "Unpaid" that would have Sandra asking the service client for money at the door.
+  const billedAway = !!job.billed_elsewhere && isUnpaidCompleted && !isPartial;
 
   // Same T.status.* semantic tokens as Home's JobCard — Partial gets its own
   // color instead of being lumped in with fully-Unpaid (was both amber #F59E0B).
   const statusKey = isCancelled ? null
+    : billedAway ? 'scheduled'
     : isPartial ? 'partial'
     : isUnpaidCompleted ? 'unpaid'
     : paid ? 'paid'
@@ -620,6 +624,7 @@ const AgendaCard = memo(function AgendaCard({ T, mode, privacyOn, job, isNext, i
   if (!isCancelled) {
     if (paid)   badges.push({ text: 'Paid ✓', bg: T.status.paid.pill, fg: T.status.paid.text });
     else if (isPartial) badges.push({ text: 'Partial', bg: T.status.partial.pill, fg: T.status.partial.text });
+    else if (billedAway) badges.push({ text: `Billed to ${job.billing_client_name || 'company'}`, bg: T.status.scheduled.pill, fg: T.status.scheduled.text });
     else if (isUnpaidCompleted) badges.push({ text: 'Unpaid', bg: T.status.unpaid.pill, fg: T.status.unpaid.text });
     else if (!isNext && !isNow) badges.push({ text: 'Scheduled', bg: T.status.scheduled.pill, fg: T.status.scheduled.text });
   }
@@ -688,12 +693,12 @@ const AgendaCard = memo(function AgendaCard({ T, mode, privacyOn, job, isNext, i
           )}
         </div>
         <div style={{ flexShrink: 0, textAlign: 'right' }}>
-          <div style={{ fontFamily: T.serif, fontSize: 16, fontWeight: 600, color: isUnpaidCompleted ? S.text : T.ink, fontVariantNumeric: 'tabular-nums' }}>
+          <div style={{ fontFamily: T.serif, fontSize: 16, fontWeight: 600, color: isUnpaidCompleted && !billedAway ? S.text : T.ink, fontVariantNumeric: 'tabular-nums' }}>
             {privacyOn ? '•••' : isUnpaidCompleted ? fmtMoney(Math.max(0, (parseFloat(job.total) || 0) - (parseFloat(job.amount_paid) || 0))) : fmtMoney(job.total)}
           </div>
           {isUnpaidCompleted && (
             <div style={{ fontFamily: T.font, fontSize: 9, fontWeight: 600, color: T.inkMuted, marginTop: 1 }}>
-              {isPartial ? 'owing' : 'unpaid'}
+              {isPartial ? 'owing' : billedAway ? 'billed' : 'unpaid'}
             </div>
           )}
         </div>

@@ -3,6 +3,7 @@ import { useAppTheme } from '../../context/AppThemeContext';
 import { useJobs, useClients } from '../../data/useData';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
 import GrabBar from '../ui/GrabBar';
+import { billingClientId } from '../../lib/billTo';
 
 export default function NudgeDraftSheet({ isOpen, onClose }) {
   const { T } = useAppTheme();
@@ -15,7 +16,7 @@ export default function NudgeDraftSheet({ isOpen, onClose }) {
   const [draft, setDraft] = useState('');
 
   const clientsWithUnpaid = (clients || []).filter(c => {
-    const clientJobs = (jobs || []).filter(j => j.client_id === c.id);
+    const clientJobs = (jobs || []).filter(j => billingClientId(j) === c.id);
     return clientJobs.some(j => j.job_status === 'Completed' && j.payment_status !== 'Paid');
   });
 
@@ -34,7 +35,7 @@ export default function NudgeDraftSheet({ isOpen, onClose }) {
   const [prevSelectedClientId, setPrevSelectedClientId] = useState(null);
   if (selectedClient && selectedClient.id !== prevSelectedClientId) {
     setPrevSelectedClientId(selectedClient.id);
-    const clientJobs = (jobs || []).filter(j => j.client_id === selectedClient.id && j.job_status === 'Completed' && j.payment_status !== 'Paid');
+    const clientJobs = (jobs || []).filter(j => billingClientId(j) === selectedClient.id && j.job_status === 'Completed' && j.payment_status !== 'Paid');
     const amt = clientJobs.reduce((s, j) => s + Number(j.total_amount || 0), 0);
     const firstName = selectedClient.first_name || 'there';
     const personalNote = selectedClient.personal ? ` Hope everything is going well with ${selectedClient.personal.toLowerCase()}!` : " Hope you're having a great week!";

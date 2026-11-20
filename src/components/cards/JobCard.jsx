@@ -13,7 +13,10 @@ export default function JobCard({
   const isCompleted = j.status === 'Completed';
   const isPaid = j.payment_status === 'Paid';
   const isPartial = j.payment_status === 'Partial';
-  const isUnpaid = isCompleted && !isPaid;
+  // Completed, unpaid, but billed to a company (Bill-To): neutral "BILLED TO X" card, not a
+  // red UNPAID one, so nobody asks the service client for money. Partial/Paid look as usual.
+  const billedAway = !!j.billed_elsewhere && isCompleted && !isPaid && !isPartial;
+  const isUnpaid = isCompleted && !isPaid && !billedAway;
   const isOwing = isUnpaid || isPartial;
 
   // wrapUp: job's scheduled end has passed but it hasn't been marked Completed yet
@@ -24,7 +27,7 @@ export default function JobCard({
     : isUnpaid ? (stale ? T.status.overdue : T.status.unpaid)
     : isPaid ? T.status.paid
     : T.status.scheduled;
-  const statusLabel = label || (wrapUp ? 'WRAP UP' : isPartial ? 'PARTIAL' : isUnpaid ? 'UNPAID' : isPaid ? 'PAID ✓' : 'SCHEDULED');
+  const statusLabel = label || (wrapUp ? 'WRAP UP' : isPartial ? 'PARTIAL' : isUnpaid ? 'UNPAID' : isPaid ? 'PAID ✓' : billedAway ? `BILLED TO ${String(j.billing_client_name || 'COMPANY').toUpperCase()}` : 'SCHEDULED');
 
   // Once a job is Completed, its pre-job note (job_notes) is stale — swap to the
   // post-job note (completion_notes) so a card never shows both or the wrong one.

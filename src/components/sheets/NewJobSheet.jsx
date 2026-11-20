@@ -7,6 +7,8 @@ import { createJob, fetchActiveJobs, fetchJobsByClientId, findConflicts, compose
 import { fetchClients, setPendingNote } from '../../data/clientsRepo';
 import { fetchWorkersWithSkills } from '../../data/workersRepo';
 import { toDisplayClient } from '../../data/selectors';
+import BillToPicker from '../ui/BillToPicker';
+import { normalizeBillTo } from '../../lib/billTo';
 import { useToast } from '../../context/ToastContext';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { useBackClose } from '../../hooks/useBackClose';
@@ -108,9 +110,13 @@ export default function NewJobSheet({ prefillClientId, prefillData, onClose }) {
     return prefillClientId || null;
   });
 
+  // Bill To: '' = the client themselves; otherwise a company client's id.
+  const [billToClientId, setBillToClientId] = useState(prefillData?.bill_to_client_id || '');
+
   const [prevClientId, setPrevClientId] = useState(clientId);
   if (clientId !== prevClientId) {
     setPrevClientId(clientId);
+    setBillToClientId('');
     if (!clientId) setClientJobs([]);
   }
 
@@ -298,6 +304,7 @@ export default function NewJobSheet({ prefillClientId, prefillData, onClose }) {
 
       const payload = {
         client_id: clientId,
+        bill_to_client_id: normalizeBillTo(billToClientId, clientId),
         service_id: serviceId,
         service_name: svc?.name,
         scheduled_date: date,
@@ -392,6 +399,8 @@ export default function NewJobSheet({ prefillClientId, prefillData, onClose }) {
             <Step2What
               setActivePicker={setActivePicker}
               selectedClient={selectedClient}
+              billToClientId={billToClientId}
+              setBillToClientId={setBillToClientId}
               services={services}
               serviceId={serviceId}
               onPickService={onPickService}
@@ -611,7 +620,7 @@ function fmtMins(min) {
 
 function Step2What({
   setActivePicker,
-  selectedClient, services, serviceId, onPickService,
+  selectedClient, billToClientId, setBillToClientId, services, serviceId, onPickService,
   date, time, setTime, duration, setDuration,
   recurrence, setRecurrence, notes, setNotes, notesCarried, setNotesCarried,
   aiDuration, aiLoading, aiReason, suggestedTime,
@@ -663,6 +672,16 @@ function Step2What({
           <div style={{ fontSize: 11, color: T.inkMuted }}>{selectedClient?.address || 'No address'}</div>
         </div>
       </div>
+
+      {/* Bill to (only shown when the business has company clients) */}
+      <BillToPicker
+        T={T}
+        label="Bill to"
+        serviceClientId={selectedClient?.id}
+        serviceClientName={selectedClient?.name}
+        value={billToClientId}
+        onChange={setBillToClientId}
+      />
 
       {/* Service Selection */}
       <div>

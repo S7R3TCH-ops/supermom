@@ -10,6 +10,7 @@ import { useBackClose } from '../../hooks/useBackClose';
 import { useKeyboardFocus } from '../../hooks/useKeyboardFocus';
 import { RECURRENCE } from '../../data/services';
 import GrabBar from '../ui/GrabBar';
+import CompanyToggleFields from '../ui/CompanyToggleFields';
 import { normalizePhone, formatPhone } from '../../lib/phone';
 import { triggerHaptic } from '../../lib/haptics';
 
@@ -37,6 +38,12 @@ export default function EditClientSheet({ clientId, onClose }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [err, setErr] = useState('');
 
+  const [isCompany, setIsCompany] = useState(false);
+  const [company, setCompany] = useState('');
+  const [unit, setUnit] = useState('');
+  // What the row had when loaded: the columns are only written when they changed or are in use,
+  // so editing an ordinary client sends exactly the fields it always did.
+  const [orig, setOrig] = useState({ company: '', unit: '' });
   const [first, setFirst] = useState('');
   const [last, setLast] = useState('');
   const [phone, setPhone] = useState('');
@@ -60,7 +67,12 @@ export default function EditClientSheet({ clientId, onClose }) {
     fetchClientById(clientId)
       .then(raw => {
         if (!raw) return;
-        setFirst(raw.first_name || '');
+        setCompany(raw.company_name || '');
+        setIsCompany(!!(raw.company_name || '').trim());
+        setUnit(raw.unit_number || '');
+        setOrig({ company: (raw.company_name || '').trim(), unit: (raw.unit_number || '').trim() });
+        // A company saved without a contact has first_name = company name: don't show it as a contact.
+        setFirst(raw.company_name && raw.first_name === raw.company_name ? '' : (raw.first_name || ''));
         setLast(raw.last_name || '');
         setPhone(formatPhone(raw.phone));
         setEmail(raw.email || '');
@@ -94,12 +106,14 @@ export default function EditClientSheet({ clientId, onClose }) {
   }
 
   async function handleSave() {
-    if (!first.trim()) { setErr('First name is required'); return; }
+    if (isCompany ? !company.trim() : !first.trim()) { setErr(isCompany ? 'Company name is required' : 'First name is required'); return; }
     setBusy(true); setErr('');
     try {
       await updateClient(clientId, {
         first_name: first.trim(),
         last_name: last.trim() || null,
+        ...((isCompany || orig.company) ? { company_name: isCompany ? company.trim() : null } : {}),
+        ...((unit.trim() || orig.unit) ? { unit_number: unit.trim() || null } : {}),
         phone: normalizePhone(phone),
         email: email.trim() || null,
         street: street.trim() || null,
@@ -227,14 +241,18 @@ export default function EditClientSheet({ clientId, onClose }) {
               display: 'flex', flexDirection: 'column', gap: 10,
             }}
           >
-            {/* Name */}
+            <CompanyToggleFields
+              T={T} mode={mode} idPrefix="ec" on={isCompany} onToggle={setIsCompany}
+              company={company} onCompany={setCompany} inputStyle={inputStyle} labelStyle={labelStyle}
+            />
+            {/* Name (the contact person, for a company) */}
             <div style={{ display: 'flex', gap: 8 }}>
               <div style={{ flex: 1 }}>
-                <label style={labelStyle}>First name *</label>
+                <label style={labelStyle}>{isCompany ? 'Contact first name' : 'First name *'}</label>
                 <input className="sm-input" style={inputStyle} value={first} onChange={e => setFirst(e.target.value)} />
               </div>
               <div style={{ flex: 1 }}>
-                <label style={labelStyle}>Last name</label>
+                <label style={labelStyle}>{isCompany ? 'Contact last name' : 'Last name'}</label>
                 <input className="sm-input" style={inputStyle} value={last} onChange={e => setLast(e.target.value)} />
               </div>
             </div>
@@ -250,6 +268,10 @@ export default function EditClientSheet({ clientId, onClose }) {
             <div>
               <label style={labelStyle}>Street</label>
               <input className="sm-input" style={inputStyle} value={street} onChange={e => setStreet(e.target.value)} placeholder="Street address" />
+            </div>
+            <div>
+              <label style={labelStyle}>Unit / apt</label>
+              <input className="sm-input" style={inputStyle} value={unit} onChange={e => setUnit(e.target.value)} placeholder="e.g. 4 or Suite 200" />
             </div>
             <div>
               <label style={labelStyle}>City</label>

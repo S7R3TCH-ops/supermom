@@ -6,14 +6,14 @@ import {
 
 describe('billingClientId', () => {
   it('is the service client when there is no bill-to', () => {
-    expect(billingClientId({ client_id: 'katie', bill_to_client_id: null })).toBe('katie');
-    expect(billingClientId({ client_id: 'katie' })).toBe('katie');
+    expect(billingClientId({ client_id: 'svc1', bill_to_client_id: null })).toBe('svc1');
+    expect(billingClientId({ client_id: 'svc1' })).toBe('svc1');
   });
   it('is the bill-to client when set', () => {
-    expect(billingClientId({ client_id: 'katie', bill_to_client_id: 'co' })).toBe('co');
+    expect(billingClientId({ client_id: 'svc1', bill_to_client_id: 'co' })).toBe('co');
   });
   it('reads the raw row of a display job', () => {
-    expect(billingClientId({ client_id: 'katie', raw: { client_id: 'katie', bill_to_client_id: 'co' } })).toBe('co');
+    expect(billingClientId({ client_id: 'svc1', raw: { client_id: 'svc1', bill_to_client_id: 'co' } })).toBe('co');
   });
   it('handles missing jobs', () => {
     expect(billingClientId(null)).toBeNull();

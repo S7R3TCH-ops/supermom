@@ -9,7 +9,8 @@ import { generateInvoiceForJob, unlinkJobFromInvoice, recalcInvoiceTotal } from 
 import { computeJobFinancials } from '../lib/financialMath';
 import { MONEY_FIELDS } from '../lib/jobDraftPolicy';
 import { composeTorontoISO as _composeTorontoISO } from '../lib/dateUtils';
-import { billingClientId, billedToFilter, servedOrBilledFilter, normalizeBillTo, billToChangeBlocker } from '../lib/billTo';
+import { billingClientId, isBilledElsewhere, billedToFilter, servedOrBilledFilter, normalizeBillTo, billToChangeBlocker } from '../lib/billTo';
+import { monthLabel } from '../lib/periodInvoice';
 import { setJobWorkers, markJobWorkerPaid, fetchJobWorkers, fetchJobWorkersForJobs } from './jobWorkersRepo';
 import { getClientCreditBalance, getJobIssuedCredit, applyCredit, issueCredit, moveCreditBackFromJob } from './creditsRepo';
 import { logClientError } from '../lib/errorTracking';
@@ -708,19 +709,30 @@ export async function archiveClientJobs(clientId) {
   if (error) throw error;
 }
 
-// A job on a period invoice that has been sent/paid is part of that invoice's record: reverting
-// or deleting it would silently change a document the company already holds.
+// A job on a period invoice that has been emailed (any job on it has invoice_sent_at /
+// receipt_sent_at: the email path stamps the jobs, it never sets invoices.status) or is paid is
+// part of that invoice's record: reverting or deleting it would silently change a document the
+// company already holds.
 async function assertNotOnLockedPeriodInvoice(jobId, businessId, verb) {
   const { data: link, error: linkErr } = await supabase.from('invoice_jobs')
     .select('invoice_id').eq('job_id', jobId).eq('business_id', businessId).maybeSingle();
   if (linkErr) throw linkErr;
   if (!link) return;
   const { data: inv, error: invErr } = await supabase.from('invoices')
-    .select('invoice_number, kind, status').eq('id', link.invoice_id).eq('business_id', businessId).maybeSingle();
+    .select('invoice_number, kind, status, client_id, period_start').eq('id', link.invoice_id).eq('business_id', businessId).maybeSingle();
   if (invErr) throw invErr;
-  if (inv?.kind === 'period' && inv.status !== 'Draft' && inv.status !== 'Void') {
-    throw new Error(`Can't ${verb} this job: it is on invoice #${inv.invoice_number}, which is already ${inv.status}. Void or fix that invoice first.`);
-  }
+  if (inv?.kind !== 'period' || inv.status === 'Void') return;
+  const { data: onInvoice, error: onErr } = await supabase.from('invoice_jobs')
+    .select('jobs(*)').eq('invoice_id', link.invoice_id).eq('business_id', businessId);
+  if (onErr) throw onErr;
+  const emailed = (onInvoice ?? []).some(l => l.jobs?.invoice_sent_at || l.jobs?.receipt_sent_at);
+  if (!emailed && (inv.status === 'Draft')) return;
+  const { data: co, error: coErr } = await supabase.from('clients')
+    .select('company_name').eq('id', inv.client_id).eq('business_id', businessId).maybeSingle();
+  if (coErr) throw coErr;
+  const who = co?.company_name ? `${co.company_name}'s` : 'a company';
+  const month = monthLabel(inv.period_start);
+  throw new Error(`Can't ${verb} this job: it is on ${who}${month ? ` ${month}` : ''} invoice (#${inv.invoice_number}), which has already been ${emailed ? 'sent' : String(inv.status).toLowerCase()}. Remove it from that invoice first.`);
 }
 
 export async function hardDeleteJob(id) {
@@ -849,8 +861,8 @@ export async function revertJobToPreCompletion(id) {
         .eq('id', invoice_id).eq('business_id', businessId);
       if (voidErr) throw voidErr;
     } else {
-      // Business-aware total from the jobs that remain (a period invoice here is Draft: the guard
-      // above refuses anything already sent/paid, so its status is left exactly as it was).
+      // Business-aware total from the jobs that remain (a period invoice here is unsent: the guard
+      // above refuses one that was emailed or paid, so its status is left exactly as it was).
       await recalcInvoiceTotal(invoice_id, businessId);
       const { data: inv, error: invKindErr } = await supabase.from('invoices')
         .select('kind').eq('id', invoice_id).eq('business_id', businessId).maybeSingle();
@@ -992,7 +1004,9 @@ export async function recordPayment(jobId, amount, method = 'Cash', _paymentStat
   if (priorPayErr) throw priorPayErr;
   const alreadyRealPaid = (priorPayments ?? []).reduce((s, p) => s + Number(p.amount), 0);
   const alreadyAppliedCredit = (priorPayments ?? []).some(p => p.payment_method === 'Credit');
-  if (!alreadyAppliedCredit) {
+  // A company-billed visit is settled on the company's period invoice, so the company's credit is
+  // NOT spent at wrap-up (it is used when that invoice is settled).
+  if (!alreadyAppliedCredit && !isBilledElsewhere(job)) {
     const availableCredit = await getClientCreditBalance(businessId, billingId);
     const creditToApply = Math.min(availableCredit, Math.max(0, Math.round((total - alreadyRealPaid) * 100) / 100));
     if (creditToApply > 0.009) {

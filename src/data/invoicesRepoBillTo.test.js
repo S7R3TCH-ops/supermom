@@ -10,7 +10,7 @@ vi.mock('./currentBusiness', () => ({ getCurrentBusinessId: async () => 'biz-1' 
 
 const {
   generateInvoiceForJob, voidJobPayments, createPeriodInvoice, recalcInvoiceTotal,
-  fetchPeriodInvoiceCandidates, unlinkJobFromInvoice, addJobsToInvoice,
+  fetchPeriodInvoiceCandidates, unlinkJobFromInvoice, addJobsToInvoice, fetchInvoices, fetchInvoicesByClientId,
 } = await import('./invoicesRepo');
 const { buildPeriodLine } = await import('../lib/periodInvoice');
 
@@ -18,13 +18,13 @@ const BIZ = { id: 'biz-1', hst_rate: 0.13, tax_enabled: true, hourly_rate: 60 };
 
 // $150 flat + 13% HST = $169.50 (business tax on, no per-job override)
 const job = (id, date, extra = {}) => ({
-  id, business_id: 'biz-1', client_id: 'katie', bill_to_client_id: null, scheduled_date: date,
+  id, business_id: 'biz-1', client_id: 'svc1', bill_to_client_id: null, scheduled_date: date,
   job_status: 'Completed', payment_status: '', pricing_type: 'Flat', flat_rate: 150,
   tax_enabled: null, deleted_at: null, service_name: 'Cleaning', ...extra,
 });
-const inv = (id, extra = {}) => ({ id, business_id: 'biz-1', client_id: 'katie', status: 'Draft', kind: 'job', total_amount: 0, due_date: '2026-10-05', invoice_number: '2026-001', ...extra });
+const inv = (id, extra = {}) => ({ id, business_id: 'biz-1', client_id: 'svc1', status: 'Draft', kind: 'job', total_amount: 0, due_date: '2026-10-05', invoice_number: '2026-001', ...extra });
 const link = (invoice_id, job_id) => ({ id: `l-${invoice_id}-${job_id}`, business_id: 'biz-1', invoice_id, job_id });
-const pay = (id, job_id, amount, extra = {}) => ({ id, business_id: 'biz-1', job_id, client_id: 'katie', invoice_id: null, amount, payment_method: 'Cash', is_void: false, ...extra });
+const pay = (id, job_id, amount, extra = {}) => ({ id, business_id: 'biz-1', job_id, client_id: 'svc1', invoice_id: null, amount, payment_method: 'Cash', is_void: false, ...extra });
 const writesTo = (table, op) => fake.writes.filter(w => w.table === table && w.op === op);
 
 beforeEach(() => { fake = createFakeSupabase({ businesses: [BIZ] }); });
@@ -35,7 +35,7 @@ describe('generateInvoiceForJob', () => {
     const id = await generateInvoiceForJob('j1');
     expect(id).toBeTruthy();
     const [row] = writesTo('invoices', 'insert')[0].rows;
-    expect(row).toMatchObject({ client_id: 'katie', invoice_date: '2026-10-05', due_date: '2026-10-05', total_amount: 169.5, status: 'Draft' });
+    expect(row).toMatchObject({ client_id: 'svc1', invoice_date: '2026-10-05', due_date: '2026-10-05', total_amount: 169.5, status: 'Draft' });
     expect(row.kind).toBeUndefined();
     expect(writesTo('invoice_jobs', 'insert')).toHaveLength(1);
   });
@@ -126,7 +126,7 @@ describe('voidJobPayments', () => {
     fake = createFakeSupabase({
       businesses: [BIZ], jobs: [job('a', '2026-10-05', { payment_status: 'Paid' })],
       payments: [pay('p1', 'a', 169.5, { payment_method: 'Credit' })],
-      client_credits: [{ id: 'cc1', business_id: 'biz-1', client_id: 'katie', job_id: 'a', amount: -169.5, kind: 'applied' }],
+      client_credits: [{ id: 'cc1', business_id: 'biz-1', client_id: 'svc1', job_id: 'a', amount: -169.5, kind: 'applied' }],
     });
     await voidJobPayments(['a']);
     expect(fake.db.payments[0].is_void).toBe(true);
@@ -138,7 +138,7 @@ describe('voidJobPayments', () => {
     fake = createFakeSupabase({
       businesses: [BIZ], jobs: [job('a', '2026-10-05', { payment_status: 'Paid' })],
       payments: [pay('p1', 'a', 200)],
-      client_credits: [{ id: 'cc1', business_id: 'biz-1', client_id: 'katie', job_id: 'a', amount: 30.5, kind: 'issued' }],
+      client_credits: [{ id: 'cc1', business_id: 'biz-1', client_id: 'svc1', job_id: 'a', amount: 30.5, kind: 'issued' }],
     });
     await expect(voidJobPayments(['a'])).rejects.toThrow(/issued account credit/);
     expect(fake.writes).toHaveLength(0);
@@ -161,8 +161,8 @@ describe('createPeriodInvoice', () => {
       job('n4', '2026-11-04', { bill_to_client_id: 'co' }),
     ],
     invoices: [
-      inv('old5', { invoice_number: '2026-058' }), inv('old13', { invoice_number: '2026-062' }),
-      inv('latest', { invoice_number: '2026-074' }),
+      inv('old5', { invoice_number: '2026-501' }), inv('old13', { invoice_number: '2026-502' }),
+      inv('latest', { invoice_number: '2026-503' }),
     ],
     invoice_jobs: [link('old5', 'o5'), link('old13', 'o13')],
   });
@@ -172,7 +172,7 @@ describe('createPeriodInvoice', () => {
     const { invoiceId, invoiceNumber } = await createPeriodInvoice({
       companyId: 'co', monthStr: '2026-10', invoiceDate: '2026-11-01', jobIds: ['o5', 'o13', 'o19', 'o26'],
     });
-    expect(invoiceNumber).toBe('2026-075');
+    expect(invoiceNumber).toBe('2026-504');
     const created = fake.db.invoices.find(i => i.id === invoiceId);
     expect(created).toMatchObject({
       kind: 'period', client_id: 'co', invoice_date: '2026-11-01', due_date: '2026-11-16',
@@ -257,7 +257,7 @@ describe('fetchPeriodInvoiceCandidates', () => {
         job('ok2', '2026-10-13', { bill_to_client_id: 'co', payment_status: 'Paid' }),
         job('cancelled', '2026-10-14', { bill_to_client_id: 'co', job_status: 'Cancelled' }),
         job('onperiod', '2026-10-19', { bill_to_client_id: 'co' }),
-        job('katie-own', '2026-10-20'),
+        job('svc1-own', '2026-10-20'),
         job('co-own', '2026-10-22', { client_id: 'co' }),
         job('other-co', '2026-10-21', { bill_to_client_id: 'other' }),
         job('nov', '2026-11-04', { bill_to_client_id: 'co' }),
@@ -337,6 +337,17 @@ describe('period line total never differs from the stored total by a cent (A1)',
     for (const hrs of [0.5, 1, 1.5, 2.5, 3.75]) {
       for (const rate of [25, 33, 35, 41, 47.5, 60]) await check([hourly('a', hrs, rate), hourly('b', hrs, rate + 1)]);
     }
+  });
+});
+
+describe('B3: invoice lists hide Void but keep NULL-status rows', () => {
+  it('fetchInvoices and fetchInvoicesByClientId', async () => {
+    fake = createFakeSupabase({
+      businesses: [BIZ],
+      invoices: [inv('d1'), inv('v1', { status: 'Void' }), inv('n1', { status: null }), inv('p1', { status: 'Paid' })],
+    });
+    expect((await fetchInvoices()).map(i => i.id).sort()).toEqual(['d1', 'n1', 'p1']);
+    expect((await fetchInvoicesByClientId('svc1')).map(i => i.id).sort()).toEqual(['d1', 'n1', 'p1']);
   });
 });
 

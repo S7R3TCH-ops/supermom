@@ -745,7 +745,7 @@ export async function fetchInvoices() {
     .select('*, clients(first_name, last_name, company_name)')
     .eq('business_id', businessId)
     .is('deleted_at', null)
-    .neq('status', 'Void') // superseded per-job invoices stay in the DB but not in the lists
+    .or('status.is.null,status.neq.Void') // superseded per-job invoices stay in the DB but not in the lists (NULL status kept)
     .order('invoice_date', { ascending: false });
 
   if (error) throw error;
@@ -763,7 +763,7 @@ export async function fetchInvoicesByClientId(clientId) {
     .eq('business_id', businessId)
     .eq('client_id', clientId)
     .is('deleted_at', null)
-    .neq('status', 'Void')
+    .or('status.is.null,status.neq.Void')
     .order('invoice_date', { ascending: false });
 
   if (error) throw error;

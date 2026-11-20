@@ -6,7 +6,7 @@ import {
 
 const BIZ = { hst_rate: 0.13, tax_enabled: true };
 const job = (id, date, extra = {}) => ({
-  id, client_id: 'katie', bill_to_client_id: 'co', scheduled_date: date, job_status: 'Completed',
+  id, client_id: 'svc1', bill_to_client_id: 'co', scheduled_date: date, job_status: 'Completed',
   payment_status: '', pricing_type: 'Flat', flat_rate: 150, tax_enabled: null, service_name: 'Cleaning', ...extra,
 });
 
@@ -111,8 +111,8 @@ describe('invoiceIssuedTo', () => {
     expect(r.email).toBe('b@example.test');
   });
   it('an ordinary client is first + last name, unchanged', () => {
-    expect(invoiceIssuedTo({ first_name: 'Kate', last_name: 'Doe', street: '1 Main St' })).toMatchObject({ name: 'Kate Doe', street: '1 Main St' });
-    expect(invoiceIssuedTo({ first_name: 'Kate' }).name).toBe('Kate');
+    expect(invoiceIssuedTo({ first_name: 'Jane', last_name: 'Doe', street: '1 Main St' })).toMatchObject({ name: 'Jane Doe', street: '1 Main St' });
+    expect(invoiceIssuedTo({ first_name: 'Jane' }).name).toBe('Jane');
     expect(invoiceIssuedTo(null).name).toBe('');
   });
   it('invoiceFileLabel prefers the company, then last name, then Client', () => {

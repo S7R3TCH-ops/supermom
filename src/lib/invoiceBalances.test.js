@@ -327,10 +327,10 @@ function memorySupabase({ jobs, payments = [], credits = [] }) {
 }
 
 describe('decorateInvoiceWithBalances with a bill-to company', () => {
-  const katieJob = (id, billTo, extra = {}) => job(id, 150, { client_id: 'katie', bill_to_client_id: billTo, ...extra });
+  const svc1Job = (id, billTo, extra = {}) => job(id, 150, { client_id: 'svc1', bill_to_client_id: billTo, ...extra });
 
   it("a company period invoice finds the service client's jobs and their payments", async () => {
-    const jobs = [katieJob('j1', 'co'), katieJob('j2', 'co'), katieJob('own', null)];
+    const jobs = [svc1Job('j1', 'co'), svc1Job('j2', 'co'), svc1Job('own', null)];
     const payments = [{ id: 'p1', job_id: 'j1', amount: 150, client_id: 'co', is_void: false, invoice_id: 'inv-1' }];
     const sb = memorySupabase({ jobs, payments });
     const inv = await decorateInvoiceWithBalances(sb, invoiceFor(['j1', 'j2'], { client_id: 'co', kind: 'period' }));
@@ -340,16 +340,16 @@ describe('decorateInvoiceWithBalances with a bill-to company', () => {
   });
 
   it("the service client's own invoice does not see company-billed jobs", async () => {
-    const jobs = [katieJob('mine', null), katieJob('billed', 'co')];
+    const jobs = [svc1Job('mine', null), svc1Job('billed', 'co')];
     const sb = memorySupabase({ jobs });
-    const inv = await decorateInvoiceWithBalances(sb, invoiceFor(['mine'], { client_id: 'katie' }));
+    const inv = await decorateInvoiceWithBalances(sb, invoiceFor(['mine'], { client_id: 'svc1' }));
     expect(inv.invoiceJobBalances.map(b => b.job.id)).toEqual(['mine']);
     expect(inv.otherOutstanding).toEqual([]);
     expect(inv.runningTotalOwing).toBe(150);
   });
 
   it("a period invoice never lists the company's un-invoiced jobs as otherOutstanding", async () => {
-    const jobs = [katieJob('oct', 'co'), katieJob('nov', 'co')];
+    const jobs = [svc1Job('oct', 'co'), svc1Job('nov', 'co')];
     const sb = memorySupabase({ jobs });
     const inv = await decorateInvoiceWithBalances(sb, invoiceFor(['oct'], { client_id: 'co', kind: 'period' }));
     expect(inv.otherOutstanding).toEqual([]);
@@ -357,23 +357,23 @@ describe('decorateInvoiceWithBalances with a bill-to company', () => {
   });
 
   it('a normal invoice still lists the client\'s other unpaid jobs', async () => {
-    const jobs = [katieJob('a', null), katieJob('b', null)];
+    const jobs = [svc1Job('a', null), svc1Job('b', null)];
     const sb = memorySupabase({ jobs });
-    const inv = await decorateInvoiceWithBalances(sb, invoiceFor(['a'], { client_id: 'katie' }));
+    const inv = await decorateInvoiceWithBalances(sb, invoiceFor(['a'], { client_id: 'svc1' }));
     expect(inv.otherOutstanding.map(b => b.job.id)).toEqual(['b']);
   });
 
   it('keeps a linked job even if its bill-to changed after linking', async () => {
-    const jobs = [katieJob('moved', 'someone-else')];
+    const jobs = [svc1Job('moved', 'someone-else')];
     const sb = memorySupabase({ jobs });
-    const inv = await decorateInvoiceWithBalances(sb, invoiceFor(['moved'], { client_id: 'katie' }));
+    const inv = await decorateInvoiceWithBalances(sb, invoiceFor(['moved'], { client_id: 'svc1' }));
     expect(inv.invoiceJobBalances.map(b => b.job.id)).toEqual(['moved']);
   });
 
   it('chunks payment lookups so a long history cannot overflow the URL', async () => {
-    const jobs = Array.from({ length: 230 }, (_, i) => katieJob(`j${i}`, null));
+    const jobs = Array.from({ length: 230 }, (_, i) => svc1Job(`j${i}`, null));
     const sb = memorySupabase({ jobs });
-    await decorateInvoiceWithBalances(sb, invoiceFor(['j0'], { client_id: 'katie' }));
+    await decorateInvoiceWithBalances(sb, invoiceFor(['j0'], { client_id: 'svc1' }));
     expect(sb.state.paymentQueries.map(q => q.length)).toEqual([100, 100, 30]);
   });
 });

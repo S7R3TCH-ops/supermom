@@ -21,8 +21,8 @@ describe('normalizeCompanyFields', () => {
     expect(normalizeCompanyFields({ company_name: 'Acme Ltd', first_name: 'Sam' }).first_name).toBe('Sam');
   });
   it('stores a blank company_name as NULL and leaves non-company payloads alone', () => {
-    expect(normalizeCompanyFields({ company_name: '  ', first_name: 'Kate' })).toMatchObject({ company_name: null, first_name: 'Kate' });
-    const plain = { first_name: 'Kate' };
+    expect(normalizeCompanyFields({ company_name: '  ', first_name: 'Jane' })).toMatchObject({ company_name: null, first_name: 'Jane' });
+    const plain = { first_name: 'Jane' };
     expect(normalizeCompanyFields(plain)).toBe(plain);
   });
 });
@@ -34,7 +34,7 @@ describe('createClient / updateClient', () => {
     expect(row).toMatchObject({ company_name: 'Acme Ltd', first_name: 'Acme Ltd', business_id: 'biz-1' });
   });
   it('update applies the same fallback', async () => {
-    fake = createFakeSupabase({ clients: [{ id: 'c1', business_id: 'biz-1', first_name: 'Kate' }] });
+    fake = createFakeSupabase({ clients: [{ id: 'c1', business_id: 'biz-1', first_name: 'Jane' }] });
     const row = await updateClient('c1', { company_name: 'Acme Ltd', first_name: '' });
     expect(row.first_name).toBe('Acme Ltd');
   });
@@ -43,8 +43,17 @@ describe('createClient / updateClient', () => {
 describe('hardDeleteClient guards', () => {
   it('blocks deleting a company that jobs are billed to, writing nothing', async () => {
     fake = createFakeSupabase({
-      clients: [{ id: 'co', business_id: 'biz-1' }, { id: 'katie', business_id: 'biz-1' }],
-      jobs: [{ id: 'j1', business_id: 'biz-1', client_id: 'katie', bill_to_client_id: 'co' }],
+      clients: [{ id: 'co', business_id: 'biz-1' }, { id: 'svc1', business_id: 'biz-1' }],
+      jobs: [{ id: 'j1', business_id: 'biz-1', client_id: 'svc1', bill_to_client_id: 'co' }],
+    });
+    await expect(hardDeleteClient('co')).rejects.toThrow(/billed to them/);
+    expect(fake.writes).toHaveLength(0);
+  });
+
+  it('B2: blocks deleting a company that a recurring-series template defaults to, writing nothing', async () => {
+    fake = createFakeSupabase({
+      clients: [{ id: 'co', business_id: 'biz-1' }],
+      job_templates: [{ id: 't1', business_id: 'biz-1', client_id: 'svc1', bill_to_client_id: 'co' }],
     });
     await expect(hardDeleteClient('co')).rejects.toThrow(/billed to them/);
     expect(fake.writes).toHaveLength(0);

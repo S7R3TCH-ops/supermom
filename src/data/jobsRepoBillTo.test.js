@@ -13,12 +13,12 @@ const { recordPayment, setJobBillTo, fetchOutstandingJobsForClient, fetchClientU
 
 const BIZ = { id: 'biz-1', hst_rate: 0.13, tax_enabled: false, hourly_rate: 60 };
 const job = (id, date, extra = {}) => ({
-  id, business_id: 'biz-1', client_id: 'katie', bill_to_client_id: null, scheduled_date: date,
+  id, business_id: 'biz-1', client_id: 'svc1', bill_to_client_id: null, scheduled_date: date,
   job_status: 'Scheduled', payment_status: '', pricing_type: 'Flat', flat_rate: 100, tax_enabled: null,
   deleted_at: null, service_name: 'Cleaning', template_id: null, ...extra,
 });
 const credit = (id, client_id, amount, kind = 'issued', job_id = 'old') => ({ id, business_id: 'biz-1', client_id, job_id, amount, kind });
-const inv = (id, extra = {}) => ({ id, business_id: 'biz-1', client_id: 'katie', status: 'Draft', kind: 'job', total_amount: 0, invoice_number: '2026-001', ...extra });
+const inv = (id, extra = {}) => ({ id, business_id: 'biz-1', client_id: 'svc1', status: 'Draft', kind: 'job', total_amount: 0, invoice_number: '2026-001', ...extra });
 const link = (invoice_id, job_id) => ({ id: `l-${invoice_id}-${job_id}`, business_id: 'biz-1', invoice_id, job_id });
 
 beforeEach(() => {
@@ -52,17 +52,21 @@ describe('recordPayment bills the billing client', () => {
     return recordPayment(jobRow.id, amount, 'Cash', null, 1, null, [], null, null, null);
   };
 
-  it('company-billed job: payment is recorded under the company and Katie\'s credit is untouched', async () => {
-    await run(job('j1', '2026-10-05', { bill_to_client_id: 'co' }), { client_credits: [credit('k', 'katie', 500)] }, 0);
+  it('company-billed job: payment is recorded under the company and The service client\'s credit is untouched', async () => {
+    await run(job('j1', '2026-10-05', { bill_to_client_id: 'co' }), { client_credits: [credit('k', 'svc1', 500)] }, 0);
     expect(fake.db.payments).toEqual([]); // nothing paid; her $500 credit not applied
     expect(fake.db.client_credits).toHaveLength(1);
   });
 
-  it('company-billed job: the company\'s credit is applied and the payment belongs to the company', async () => {
-    await run(job('j1', '2026-10-05', { bill_to_client_id: 'co' }), { client_credits: [credit('k', 'katie', 500), credit('c', 'co', 40)] }, 0);
-    const p = fake.db.payments;
-    expect(p.map(x => [x.client_id, x.amount, x.payment_method])).toEqual([['co', 40, 'Credit']]);
-    expect(fake.db.client_credits.filter(c => c.kind === 'applied').map(c => c.client_id)).toEqual(['co']);
+  it('B5: company-billed job: the company credit is NOT auto-applied at wrap-up (used when the period invoice is settled)', async () => {
+    await run(job('j1', '2026-10-05', { bill_to_client_id: 'co' }), { client_credits: [credit('k', 'svc1', 500), credit('c', 'co', 40)] }, 0);
+    expect(fake.db.payments).toEqual([]);
+    expect(fake.db.client_credits.filter(c => c.kind === 'applied')).toEqual([]);
+  });
+
+  it('company-billed job: a cash payment still belongs to the company', async () => {
+    await run(job('j1', '2026-10-05', { bill_to_client_id: 'co' }), { client_credits: [credit('c', 'co', 40)] }, 60);
+    expect(fake.db.payments.map(x => [x.client_id, x.amount, x.payment_method])).toEqual([['co', 60, 'Cash']]);
   });
 
   it('company-billed job: overpay becomes credit for the company, not the service client', async () => {
@@ -72,14 +76,14 @@ describe('recordPayment bills the billing client', () => {
   });
 
   it('a job with no bill-to behaves as before: service client credit is applied under their id', async () => {
-    await run(job('j1', '2026-10-05'), { client_credits: [credit('k', 'katie', 25)] }, 0);
-    expect(fake.db.payments.map(x => [x.client_id, x.amount, x.payment_method])).toEqual([['katie', 25, 'Credit']]);
-    expect(fake.db.client_credits.filter(c => c.kind === 'applied').map(c => [c.client_id, c.amount])).toEqual([['katie', -25]]);
+    await run(job('j1', '2026-10-05'), { client_credits: [credit('k', 'svc1', 25)] }, 0);
+    expect(fake.db.payments.map(x => [x.client_id, x.amount, x.payment_method])).toEqual([['svc1', 25, 'Credit']]);
+    expect(fake.db.client_credits.filter(c => c.kind === 'applied').map(c => [c.client_id, c.amount])).toEqual([['svc1', -25]]);
   });
 
   it('a job with no bill-to: cash payment is recorded under the service client', async () => {
     await run(job('j1', '2026-10-05'), {}, 100);
-    expect(fake.db.payments.map(x => [x.client_id, x.amount, x.payment_method])).toEqual([['katie', 100, 'Cash']]);
+    expect(fake.db.payments.map(x => [x.client_id, x.amount, x.payment_method])).toEqual([['svc1', 100, 'Cash']]);
   });
 
   it('does not create a per-job invoice for a company-billed job, but does for a normal one', async () => {
@@ -98,15 +102,15 @@ describe('billing-client queries', () => {
     job('paid', '2026-10-19', { job_status: 'Completed', payment_status: 'Paid' }),
   ];
 
-  it('fetchOutstandingJobsForClient: Katie does not get company-billed jobs; the company gets them', async () => {
+  it('fetchOutstandingJobsForClient: The service client does not get company-billed jobs; the company gets them', async () => {
     fake = createFakeSupabase({ businesses: [BIZ], jobs: rows() });
-    expect((await fetchOutstandingJobsForClient('katie', 'other')).map(j => j.id)).toEqual(['own-unpaid']);
+    expect((await fetchOutstandingJobsForClient('svc1', 'other')).map(j => j.id)).toEqual(['own-unpaid']);
     expect((await fetchOutstandingJobsForClient('co', 'other')).map(j => j.id)).toEqual(['billed-unpaid', 'billed-unpaid-2']);
   });
 
-  it('fetchClientUnpaidBalance: Katie owes only her own; the company owes the billed ones', async () => {
+  it('fetchClientUnpaidBalance: The service client owes only her own; the company owes the billed ones', async () => {
     fake = createFakeSupabase({ businesses: [BIZ], jobs: rows(), payments: [{ id: 'p', job_id: 'paid', amount: 100, is_void: false }] });
-    expect((await fetchClientUnpaidBalance('katie', 'x', BIZ)).amount).toBe(100);
+    expect((await fetchClientUnpaidBalance('svc1', 'x', BIZ)).amount).toBe(100);
     expect((await fetchClientUnpaidBalance('co', 'x', BIZ)).amount).toBe(200);
   });
 });
@@ -114,14 +118,14 @@ describe('billing-client queries', () => {
 describe('createJob', () => {
   it('stores bill_to on a single job and normalises same-as-client to NULL', async () => {
     fake = createFakeSupabase({ businesses: [BIZ] });
-    await createJob({ client_id: 'katie', bill_to_client_id: 'co', scheduled_date: '2026-12-01', scheduled_time: '10:00', service_name: 'Cleaning', pricing_type: 'Flat', flat_rate: 100 });
-    await createJob({ client_id: 'katie', bill_to_client_id: 'katie', scheduled_date: '2026-12-02', scheduled_time: '10:00', service_name: 'Cleaning', pricing_type: 'Flat', flat_rate: 100 });
+    await createJob({ client_id: 'svc1', bill_to_client_id: 'co', scheduled_date: '2026-12-01', scheduled_time: '10:00', service_name: 'Cleaning', pricing_type: 'Flat', flat_rate: 100 });
+    await createJob({ client_id: 'svc1', bill_to_client_id: 'svc1', scheduled_date: '2026-12-02', scheduled_time: '10:00', service_name: 'Cleaning', pricing_type: 'Flat', flat_rate: 100 });
     expect(fake.db.jobs.map(j => j.bill_to_client_id)).toEqual(['co', null]);
   });
 
   it('a recurring series stores bill_to on the template and every generated visit', async () => {
     fake = createFakeSupabase({ businesses: [BIZ] });
-    await createJob({ client_id: 'katie', bill_to_client_id: 'co', scheduled_date: '2026-12-01', scheduled_time: '10:00', service_name: 'Cleaning', pricing_type: 'Flat', flat_rate: 100, ai_context: { recurrence_rule: 'Monthly' } });
+    await createJob({ client_id: 'svc1', bill_to_client_id: 'co', scheduled_date: '2026-12-01', scheduled_time: '10:00', service_name: 'Cleaning', pricing_type: 'Flat', flat_rate: 100, ai_context: { recurrence_rule: 'Monthly' } });
     expect(fake.db.job_templates[0].bill_to_client_id).toBe('co');
     expect(fake.db.jobs.length).toBeGreaterThan(1);
     expect(fake.db.jobs.every(j => j.bill_to_client_id === 'co')).toBe(true);
@@ -131,8 +135,8 @@ describe('createJob', () => {
 describe('setJobBillTo', () => {
   const seed = (extra = {}) => createFakeSupabase({
     businesses: [BIZ],
-    clients: [{ id: 'co', business_id: 'biz-1' }, { id: 'katie', business_id: 'biz-1' }],
-    job_templates: [{ id: 't1', business_id: 'biz-1', client_id: 'katie', bill_to_client_id: null }],
+    clients: [{ id: 'co', business_id: 'biz-1' }, { id: 'svc1', business_id: 'biz-1' }],
+    job_templates: [{ id: 't1', business_id: 'biz-1', client_id: 'svc1', bill_to_client_id: null }],
     jobs: [
       job('sep28', '2026-09-28', { job_status: 'Completed', payment_status: 'Paid', template_id: 't1' }),
       job('oct5', '2026-10-05', { job_status: 'Completed', payment_status: 'Paid', template_id: 't1' }),
@@ -211,7 +215,7 @@ describe('setJobBillTo', () => {
   });
 
   it('A2: a job that issued overpay credit is not movable (the credit sits on the old billing client)', async () => {
-    fake = seed({ client_credits: [credit('ci', 'katie', 30, 'issued', 'oct5')] });
+    fake = seed({ client_credits: [credit('ci', 'svc1', 30, 'issued', 'oct5')] });
     await expect(setJobBillTo('oct5', 'co', 'this')).rejects.toThrow(/issued account credit/);
     expect(fake.db.jobs.find(j => j.id === 'oct5').bill_to_client_id).toBeNull();
   });
@@ -228,14 +232,14 @@ describe('revertJobToPreCompletion / hardDeleteJob with Bill-To', () => {
       jobs: [completed('j1', '2026-10-05', { bill_to_client_id: 'co' }), completed('j2', '2026-10-06', { bill_to_client_id: 'co' })],
       client_credits: [
         credit('i1', 'co', 30, 'issued', 'j1'), credit('a2', 'co', -30, 'applied', 'j2'),
-        credit('k1', 'katie', 55, 'issued', 'old'),
+        credit('k1', 'svc1', 55, 'issued', 'old'),
       ],
       payments: [{ id: 'pay2', business_id: 'biz-1', job_id: 'j2', client_id: 'co', amount: 30, payment_method: 'Credit', is_void: false }],
     });
     await revertJobToPreCompletion('j1');
     expect(fake.db.client_credits.some(c => c.job_id === 'j1')).toBe(false);
     expect(bal('co')).toBeGreaterThanOrEqual(0); // deficit unwound by moving j2's credit back
-    expect(bal('katie')).toBe(55);
+    expect(bal('svc1')).toBe(55);
     expect(fake.db.payments.find(p => p.id === 'pay2').is_void).toBe(true);
   });
 
@@ -243,11 +247,11 @@ describe('revertJobToPreCompletion / hardDeleteJob with Bill-To', () => {
     fake = createFakeSupabase({
       businesses: [BIZ],
       jobs: [completed('j1', '2026-10-05', { bill_to_client_id: 'co' }), completed('j2', '2026-10-06')],
-      client_credits: [credit('i1', 'katie', 30, 'issued', 'j1'), credit('a2', 'katie', -30, 'applied', 'j2')],
-      payments: [{ id: 'pay2', business_id: 'biz-1', job_id: 'j2', client_id: 'katie', amount: 30, payment_method: 'Credit', is_void: false }],
+      client_credits: [credit('i1', 'svc1', 30, 'issued', 'j1'), credit('a2', 'svc1', -30, 'applied', 'j2')],
+      payments: [{ id: 'pay2', business_id: 'biz-1', job_id: 'j2', client_id: 'svc1', amount: 30, payment_method: 'Credit', is_void: false }],
     });
     await revertJobToPreCompletion('j1');
-    expect(bal('katie')).toBeGreaterThanOrEqual(0);
+    expect(bal('svc1')).toBeGreaterThanOrEqual(0);
     expect(fake.db.payments.find(p => p.id === 'pay2').is_void).toBe(true);
   });
 
@@ -263,6 +267,26 @@ describe('revertJobToPreCompletion / hardDeleteJob with Bill-To', () => {
     expect(p.status).toBe('Draft');
     expect(p.total_amount).toBe(113); // 100 + 13% HST, business-aware
     expect(fake.db.invoice_jobs.map(l => l.job_id)).toEqual(['j2']);
+  });
+
+  it('B1: an EMAILED period invoice (status still Draft, job stamped invoice_sent_at/receipt_sent_at) is locked', async () => {
+    for (const stamp of [{ invoice_sent_at: '2026-11-01T10:00:00Z' }, { receipt_sent_at: '2026-11-02T10:00:00Z' }]) {
+      fake = createFakeSupabase({
+        businesses: [BIZ],
+        clients: [{ id: 'co', business_id: 'biz-1', company_name: 'Acme Ltd' }],
+        jobs: [completed('j1', '2026-10-05', { bill_to_client_id: 'co', ...stamp }), completed('j2', '2026-10-06', { bill_to_client_id: 'co' })],
+        invoices: [inv('p1', { client_id: 'co', kind: 'period', status: 'Draft', period_start: '2026-10-01', invoice_number: '2026-900' })],
+        invoice_jobs: [link('p1', 'j1'), link('p1', 'j2')],
+      });
+      // the lock applies to every job on the invoice, not just the stamped one
+      for (const jobId of ['j1', 'j2']) {
+        await expect(revertJobToPreCompletion(jobId)).rejects.toThrow(/Acme Ltd's October 2026 invoice.*already been sent.*Remove it from that invoice first/);
+        await expect(hardDeleteJob(jobId)).rejects.toThrow(/already been sent/);
+      }
+      expect(fake.db.jobs).toHaveLength(2);
+      expect(fake.db.invoice_jobs).toHaveLength(2);
+      expect(fake.writes).toHaveLength(0);
+    }
   });
 
   it('A5: refuses to revert or delete a job on a sent/paid period invoice, changing nothing', async () => {

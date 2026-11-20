@@ -198,15 +198,19 @@ export async function hardDeleteClient(clientId) {
   // A company that other clients' jobs are billed to (or that has its own invoices)
   // cannot be hard-deleted: the DB FK is ON DELETE RESTRICT, and the invoices are the
   // business's billing record. Check first so nothing is half-deleted. (Soft delete is fine.)
-  const [{ count: billedJobs, error: billedErr }, { count: periodInvoices, error: invErr }] = await Promise.all([
+  const [{ count: billedJobs, error: billedErr }, { count: billedTemplates, error: tplErr }, { count: periodInvoices, error: invErr }] = await Promise.all([
     supabase.from('jobs').select('id', { count: 'exact', head: true })
+      .eq('bill_to_client_id', clientId).eq('business_id', businessId),
+    // job_templates.bill_to_client_id is also FK ON DELETE RESTRICT: a series defaulting to this company blocks the delete too.
+    supabase.from('job_templates').select('id', { count: 'exact', head: true })
       .eq('bill_to_client_id', clientId).eq('business_id', businessId),
     supabase.from('invoices').select('id', { count: 'exact', head: true })
       .eq('client_id', clientId).eq('kind', 'period').eq('business_id', businessId),
   ]);
   if (billedErr) throw billedErr;
+  if (tplErr) throw tplErr;
   if (invErr) throw invErr;
-  if ((billedJobs ?? 0) > 0) {
+  if ((billedJobs ?? 0) > 0 || (billedTemplates ?? 0) > 0) {
     throw new Error("Can't delete this client: other clients' jobs are billed to them. Archive them instead, or move those jobs to a different Bill to first.");
   }
   if ((periodInvoices ?? 0) > 0) {

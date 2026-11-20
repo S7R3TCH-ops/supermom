@@ -1,6 +1,6 @@
 // Minimal in-memory stand-in for the supabase-js query builder, for repo tests.
 // Supports select / insert / update / delete with eq, neq, in, is, not(is null),
-// gte, lte, ilike('prefix%'), or(<and(..)|a.eq.v|a.is.null|a.in.(..)|a.ilike.%x%>), order, limit,
+// gte, lte, ilike('prefix%'), or(<and(..)|a.eq.v|a.is.null|a.in.(..)|a.neq.v|a.ilike.%x%>), order, limit,
 // single, maybeSingle and head-count selects. Embeds: only `jobs(*)` / `invoices(*)` joins
 // on invoice_jobs (via job_id / invoice_id). Every write is logged.
 
@@ -31,6 +31,8 @@ function matchTerm(term, row) {
   if (inM) return inM[2].split(',').includes(row[inM[1]]);
   const isNull = /^(\w+)\.is\.null$/.exec(term);
   if (isNull) return row[isNull[1]] == null;
+  const neq = /^(\w+)\.neq\.(.*)$/.exec(term);
+  if (neq) return String(row[neq[1]]) !== neq[2];
   const eq = /^(\w+)\.eq\.(.*)$/.exec(term);
   if (eq) return String(row[eq[1]]) === eq[2];
   const ilike = /^(\w+)\.ilike\.(.*)$/.exec(term);

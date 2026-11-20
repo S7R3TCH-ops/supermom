@@ -12,7 +12,7 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = 'k';
 process.env.STATLER_SECRET = 's3cret';
 
 const job = (id, date, extra = {}) => ({
-  id, business_id: BIZ, client_id: 'katie', bill_to_client_id: null, scheduled_date: date, scheduled_time: '10:00:00',
+  id, business_id: BIZ, client_id: 'svc1', bill_to_client_id: null, scheduled_date: date, scheduled_time: '10:00:00',
   job_status: 'Completed', payment_status: '', total_amount: 100, deleted_at: null, ...extra,
 });
 
@@ -30,7 +30,7 @@ describe('supermom_mark_paid honours Bill-To', () => {
   beforeEach(() => {
     fake = createFakeSupabase({
       clients: [
-        { id: 'katie', business_id: BIZ, first_name: 'Kate', last_name: 'Doe' },
+        { id: 'svc1', business_id: BIZ, first_name: 'Jane', last_name: 'Doe' },
         // A real blank-contact company: first_name mirrors the company name, last_name is empty.
         { id: 'co', business_id: BIZ, first_name: 'Acme Ltd', last_name: null, company_name: 'Acme Ltd' },
       ],
@@ -39,10 +39,10 @@ describe('supermom_mark_paid honours Bill-To', () => {
   });
 
   it("marking the service client paid pays only her own job, recorded under her id", async () => {
-    const out = await markPaid('Kate Doe');
+    const out = await markPaid('Jane Doe');
     expect(out.code).toBe(200);
     expect(fake.db.payments).toHaveLength(1);
-    expect(fake.db.payments[0]).toMatchObject({ job_id: 'mine', client_id: 'katie' });
+    expect(fake.db.payments[0]).toMatchObject({ job_id: 'mine', client_id: 'svc1' });
     expect(fake.db.jobs.find(j => j.id === 'billed').payment_status).toBe('');
   });
 
@@ -56,7 +56,7 @@ describe('supermom_mark_paid honours Bill-To', () => {
 
   it('refuses (nothing written) when the service client only has company-billed jobs left', async () => {
     fake.db.jobs = [job('billed', '2026-10-05', { bill_to_client_id: 'co' })];
-    const out = await markPaid('Kate Doe');
+    const out = await markPaid('Jane Doe');
     expect(out.code).toBe(200);
     expect(out.body.result).toMatch(/billed to a company/);
     expect(fake.writes).toHaveLength(0);

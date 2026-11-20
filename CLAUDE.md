@@ -59,8 +59,11 @@ React (Vite), Supabase (Auth + Postgres), Vercel, React Context state, inline st
 |---|---|
 | `businesses` | One row per business; `ai_profile` jsonb for persona. `push_alerts_enabled` (boolean, default true) — per-tenant lockscreen-push master switch, added v0.13.72. |
 | `users` | `auth.users.id` → `business_id`, role (`owner`/`admin`/`worker`). |
-| `clients` | Business-scoped. `ai_context` jsonb, `tags` array. |
-| `jobs` | `scheduled_date` + `scheduled_time`, `pricing_type` (Hourly/Flat), `flat_rate`, `total_amount`, `actual_duration`, `additional_costs_json`, `worker_id`, `worker_pay`, `worker_paid`, `tax_enabled` (nullable), `notes_resolved_at` (nullable timestamptz — NULL = the job's `job_notes` is an open action item, set = marked done; see v0.13.71). |
+| `clients` | Business-scoped. `ai_context` jsonb, `tags` array. `company_name` (text, v0.13.122, NOT yet run: set = a company client, `first_name` then holds the contact person), `unit_number` (text, shown on address + invoice). |
+| `jobs` | `bill_to_client_id` (uuid FK clients, `ON DELETE RESTRICT`, NULL = bill the service client, v0.13.122, NOT yet run; same-tenant trigger), `scheduled_date` + `scheduled_time`, `pricing_type` (Hourly/Flat), `flat_rate`, `total_amount`, `actual_duration`, `additional_costs_json`, `worker_id`, `worker_pay`, `worker_paid`, `tax_enabled` (nullable), `notes_resolved_at` (nullable timestamptz — NULL = the job's `job_notes` is an open action item, set = marked done; see v0.13.71). |
+| `invoices` | One row per invoice. `kind` (`'job'` default / `'period'`, v0.13.122, NOT yet run), `period_start`/`period_end` (date, period invoices), `invoice_date`, `due_date` (= invoice date, except period invoices = invoice date + 15), `status` (Draft/Sent/Paid/Overdue/Void), `client_id` (the billed client: the company on a period invoice). |
+| `invoice_jobs` | Links jobs to invoices. `UNIQUE (job_id)` (one invoice per job, v0.13.122, NOT yet run). |
+| `job_templates` | Recurring-series template (jobs link by `jobs.template_id`). `bill_to_client_id` (v0.13.122, NOT yet run) = series default Bill to. |
 | `payments` | One row per payment transaction. Source of truth for amounts collected. |
 | `services` | Service catalog with `default_price`, `default_duration`, `pricing_type`. |
 | `workers` | Business-scoped. `person_type` (`'worker'`/`'staff'`), `deleted_at` (soft-delete). No Supabase Auth — picker only. |
@@ -144,7 +147,11 @@ PWA manifest lives in `vite.config.js` (VitePWA plugin); icons have `#FC4693` pi
 ---
 
 
-## Current version: 0.13.121 - Nov 20, 2026 (business street address on invoices)
+## Current version: 0.13.122 - Nov 20, 2026 (Bill-To company + manual period invoice, NOT pushed)
+
+**v0.13.122** (**branch `claude/bill-to-company`, NOT pushed, migration `supabase/migrations/20261120010000_bill_to_company.sql` NOT run - run it in the Supabase SQL Editor BEFORE pushing, the app's jobs/clients selects read the new columns**): a company is its own client (`clients.company_name`), a job can have an optional **Bill to** (`jobs.bill_to_client_id`, billing client = `bill_to ?? client_id`, helper `src/lib/billTo.js`), and the company's profile has **Create invoice for a month** (Draft `kind='period'` invoice, one combined line, Net 15, per-job HST). The company owns the balance and credit; `generateInvoiceForJob` no longer overwrites a multi-job invoice. Clients with no Bill to are unchanged. Phase 2 (auto-send, retainer) not built. Design: second-brain `bill-to-design-2026-11-20.md`. Full: `docs/changelog/v0.13.122.md`.
+
+### Previous: 0.13.121 - Nov 20, 2026 (business street address on invoices)
 
 **v0.13.121** (**LIVE on origin/main `5b3c6c2` since 2026-11-20**; prod API + PDF checked: address returned, 1 page; not eyeballed on a phone): Sandra request `2c7285a6`. Invoice "From" block (PDF + web, mirrored) now shows `businesses.address` and `City, Province Postal`; all three `api/invoice.ts` selects read `address, postal_code`. No schema change; values come from Settings. Full: `docs/changelog/v0.13.121.md`.
 

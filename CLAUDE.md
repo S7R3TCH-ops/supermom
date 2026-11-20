@@ -146,7 +146,7 @@ PWA manifest lives in `vite.config.js` (VitePWA plugin); icons have `#FC4693` pi
 
 ## Current version: 0.13.121 - Nov 20, 2026 (business street address on invoices)
 
-**v0.13.121** (branch `fix/invoice-business-address`, NOT pushed yet): Sandra request `2c7285a6`. Invoice "From" block (PDF + web, mirrored) now shows `businesses.address` and `City, Province Postal`; all three `api/invoice.ts` selects read `address, postal_code`. No schema change; values come from Settings. Full: `docs/changelog/v0.13.121.md`.
+**v0.13.121** (**LIVE on origin/main `5b3c6c2` since 2026-11-20**; prod API + PDF checked: address returned, 1 page; not eyeballed on a phone): Sandra request `2c7285a6`. Invoice "From" block (PDF + web, mirrored) now shows `businesses.address` and `City, Province Postal`; all three `api/invoice.ts` selects read `address, postal_code`. No schema change; values come from Settings. Full: `docs/changelog/v0.13.121.md`.
 
 ### Previous: 0.13.120 - Oct 25, 2026 (iOS PWA View Invoice stays in-app)
 

@@ -1,0 +1,63 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createFakeSupabase } from '../../src/data/fakeSupabase.testutil.js';
+
+let fake;
+vi.mock('@supabase/supabase-js', () => ({ createClient: () => fake.supabase }));
+
+import handler from './[action].js';
+
+const BIZ = '11111111-1111-4111-8111-111111111111';
+process.env.VITE_SUPABASE_URL = 'http://x';
+process.env.SUPABASE_SERVICE_ROLE_KEY = 'k';
+process.env.STATLER_SECRET = 's3cret';
+
+const job = (id, date, extra = {}) => ({
+  id, business_id: BIZ, client_id: 'katie', bill_to_client_id: null, scheduled_date: date, scheduled_time: '10:00:00',
+  job_status: 'Completed', payment_status: '', total_amount: 100, deleted_at: null, ...extra,
+});
+
+const markPaid = async clientName => {
+  const out = {};
+  const res = { status: c => ((out.code = c), res), json: b => ((out.body = b), res) };
+  await handler({
+    method: 'POST', query: { action: 'statler-tool' }, headers: { authorization: 'Bearer s3cret' },
+    body: { action: 'supermom_mark_paid', businessId: BIZ, args: { clientName } },
+  }, res);
+  return out;
+};
+
+describe('supermom_mark_paid honours Bill-To', () => {
+  beforeEach(() => {
+    fake = createFakeSupabase({
+      clients: [
+        { id: 'katie', business_id: BIZ, first_name: 'Kate', last_name: 'Doe' },
+        { id: 'co', business_id: BIZ, first_name: 'Acme', last_name: 'Ltd', company_name: 'Acme Ltd' },
+      ],
+      jobs: [job('mine', '2026-10-01'), job('billed', '2026-10-05', { bill_to_client_id: 'co' })],
+    });
+  });
+
+  it("marking the service client paid pays only her own job, recorded under her id", async () => {
+    const out = await markPaid('Kate Doe');
+    expect(out.code).toBe(200);
+    expect(fake.db.payments).toHaveLength(1);
+    expect(fake.db.payments[0]).toMatchObject({ job_id: 'mine', client_id: 'katie' });
+    expect(fake.db.jobs.find(j => j.id === 'billed').payment_status).toBe('');
+  });
+
+  it("marking the company paid pays the job billed to it, recorded under the company", async () => {
+    const out = await markPaid('Acme Ltd');
+    expect(out.code).toBe(200);
+    expect(fake.db.payments).toHaveLength(1);
+    expect(fake.db.payments[0]).toMatchObject({ job_id: 'billed', client_id: 'co' });
+    expect(fake.db.jobs.find(j => j.id === 'mine').payment_status).toBe('');
+  });
+
+  it('refuses (nothing written) when the service client only has company-billed jobs left', async () => {
+    fake.db.jobs = [job('billed', '2026-10-05', { bill_to_client_id: 'co' })];
+    const out = await markPaid('Kate Doe');
+    expect(out.code).toBe(200);
+    expect(out.body.result).toMatch(/billed to a company/);
+    expect(fake.writes).toHaveLength(0);
+  });
+});

@@ -16,6 +16,7 @@
 import { createClient } from '@supabase/supabase-js';
 import webpush from 'web-push';
 import { requireUser } from '../_lib/authGuard.js';
+import { isBilledElsewhere } from '../../src/lib/billTo.js';
 import { logServerError } from '../_lib/errorLog.js';
 import { torontoDateStr, torontoToUtc } from '../_lib/torontoTime.js';
 import {
@@ -186,7 +187,7 @@ async function runPushSweep(sb) {
     const { data: jobs, error: jobsErr } = await sb
       .from('jobs')
       .select(`
-        id, client_id, scheduled_date, scheduled_time, estimated_hours, job_notes, ai_context,
+        id, client_id, bill_to_client_id, scheduled_date, scheduled_time, estimated_hours, job_notes, ai_context,
         clients!jobs_client_id_fkey(first_name, last_name, street, city, province, postal_code, pending_note, pending_note_source_job_id)
       `)
       .eq('business_id', biz.id)
@@ -204,7 +205,7 @@ async function runPushSweep(sb) {
     if (clientIds.length > 0) {
       const { data: unpaidJobs, error: unpaidErr } = await sb
         .from('jobs')
-        .select('id, client_id, scheduled_date, total_amount')
+        .select('id, client_id, bill_to_client_id, scheduled_date, total_amount')
         .eq('business_id', biz.id)
         .in('client_id', clientIds)
         .eq('job_status', 'Completed')
@@ -225,6 +226,8 @@ async function runPushSweep(sb) {
         }
       }
       for (const j of unpaidJobs ?? []) {
+        // Billed to a company (Bill-To): the company owes it, so it is not this client's balance.
+        if (isBilledElsewhere(j)) continue;
         (jobsByClient[j.client_id] ??= []).push({
           scheduled_date: j.scheduled_date,
           total_amount: j.total_amount,
@@ -265,7 +268,8 @@ async function runPushSweep(sb) {
       // Wrap-up alert
       if (isWrapupDue({ now, endAt })) {
         candidateCount += 1;
-        const balance = computeUnpaidBalance(jobsByClient[job.client_id] ?? []);
+        // A visit billed to a company carries no "client owes" line.
+        const balance = isBilledElsewhere(job) ? computeUnpaidBalance([]) : computeUnpaidBalance(jobsByClient[job.client_id] ?? []);
         const { title, body } = buildWrapupBody({
           clientName, endAt,
           pendingNote: client.pending_note, pendingNoteSourceJobId: client.pending_note_source_job_id,

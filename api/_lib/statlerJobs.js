@@ -42,7 +42,7 @@ export async function getJobDetail(supabase, businessId, jobId) {
   const { data: job, error } = await supabase
     .from('jobs')
     .select(
-      'id, client_id, template_id, service_name, scheduled_date, scheduled_time, job_status, payment_status, ' +
+      'id, client_id, bill_to_client_id, template_id, service_name, scheduled_date, scheduled_time, job_status, payment_status, ' +
         'pricing_type, flat_rate, estimated_hours, actual_duration, additional_costs_json, additional_cost, ' +
         'additional_cost_notes, tax_enabled, total_amount, job_notes, completion_notes, ' +
         'clients!jobs_client_id_fkey(first_name, last_name, phone, phone2, email, street, city, province, postal_code, access_info, notes)',
@@ -77,6 +77,18 @@ export async function getJobDetail(supabase, businessId, jobId) {
     workers = (ws || []).map((w) => w.name).filter(Boolean);
   }
 
+  // Bill-To: who owes for this job. Resolved with a plain query (no embed on the second jobs->clients FK).
+  let billedTo = null;
+  if (job.bill_to_client_id && job.bill_to_client_id !== job.client_id) {
+    const { data: bc } = await supabase
+      .from('clients')
+      .select('first_name, last_name, company_name')
+      .eq('business_id', businessId)
+      .eq('id', job.bill_to_client_id)
+      .maybeSingle();
+    billedTo = trim(bc?.company_name) || [trim(bc?.first_name), trim(bc?.last_name)].filter(Boolean).join(' ') || 'a company';
+  }
+
   const completed = job.job_status === 'Completed';
   const hours = completed ? Number(job.actual_duration ?? job.estimated_hours) || 0 : Number(job.estimated_hours) || 0;
   const money = computeMoney(job, biz, hours);
@@ -99,7 +111,8 @@ export async function getJobDetail(supabase, businessId, jobId) {
         // Completed jobs carry a finalized total; Scheduled ones are an estimate.
         total: completed ? Number(job.total_amount) || money.total_amount : money.total_amount,
         total_is_estimate: !completed,
-        payment_status: job.payment_status || 'Unpaid',
+        payment_status: job.payment_status || (billedTo ? `Not paid yet, billed to ${billedTo} (not the client)` : 'Unpaid'),
+        billed_to: billedTo,
         notes: job.job_notes || null,
         completion_notes: job.completion_notes || null,
         workers,

@@ -10,6 +10,7 @@ import webpush from 'web-push';
 import { buildRequestEmailHtml } from '../_lib/brandedEmail.js';
 import { getJobDetail, editJob } from '../_lib/statlerJobs.js';
 import { normalizePhone } from '../_lib/phone.js';
+import { isBilledElsewhere, billedToFilter } from '../../src/lib/billTo.js';
 
 // Actions that must work even when the AI kill-switch (app_settings.ai_enabled)
 // is off, and that never touch Gemini — living under /api/ai/ purely to
@@ -587,7 +588,7 @@ async function dayBrief(req, res, supabase, gemini, auth, aiEnabled) {
   // (same FK-embed hint, same filters), extended with the fields the day
   // brief needs (job_notes, notes_resolved_at, ai_context.drive_to, client
   // tags/pending_note/learned flags).
-  const jobSelect = `id, scheduled_time, service_name, estimated_hours, job_notes, notes_resolved_at, ai_context, client_id,
+  const jobSelect = `id, scheduled_time, service_name, estimated_hours, job_notes, notes_resolved_at, ai_context, client_id, bill_to_client_id,
         clients!jobs_client_id_fkey(first_name, last_name, tags, pending_note, ai_context)`;
 
   const [{ data: todayJobsRaw, error: todayErr }, { data: tomorrowJobsRaw, error: tomorrowErr }] = await Promise.all([
@@ -610,7 +611,7 @@ async function dayBrief(req, res, supabase, gemini, auth, aiEnabled) {
   if (clientIds.length > 0) {
     const { data: unpaidJobs, error: unpaidErr } = await supabase
       .from('jobs')
-      .select('id, client_id, scheduled_date, total_amount')
+      .select('id, client_id, bill_to_client_id, scheduled_date, total_amount')
       .eq('business_id', businessId)
       .in('client_id', clientIds)
       .eq('job_status', 'Completed')
@@ -627,6 +628,8 @@ async function dayBrief(req, res, supabase, gemini, auth, aiEnabled) {
       for (const p of pmts || []) (paymentsByJob[p.job_id] ??= []).push(p);
     }
     for (const j of unpaidJobs || []) {
+      // Billed to a company (Bill-To): not this client's balance.
+      if (isBilledElsewhere(j)) continue;
       (jobsByClient[j.client_id] ??= []).push({
         scheduled_date: j.scheduled_date,
         total_amount: j.total_amount,
@@ -669,7 +672,7 @@ async function dayBrief(req, res, supabase, gemini, auth, aiEnabled) {
   function buildJobLine(j) {
     const c = j.clients ?? {};
     const clientName = [c.first_name, c.last_name].filter(Boolean).join(' ') || 'client';
-    const balance = computeUnpaidBalance(jobsByClient[j.client_id] ?? []);
+    const balance = isBilledElsewhere(j) ? computeUnpaidBalance([]) : computeUnpaidBalance(jobsByClient[j.client_id] ?? []);
     const isFirstVisit = !(completedCountByClient[j.client_id] > 0);
     const noteOpen = Boolean(j.job_notes) && !j.notes_resolved_at;
     const driveSeconds = j.ai_context?.drive_to?.durationValue;
@@ -1510,7 +1513,7 @@ async function statlerTool(req, res, supabase) {
         .from('clients')
         .select('id, first_name, last_name')
         .eq('business_id', businessId)
-        .or(`first_name.ilike.%${token}%,last_name.ilike.%${token}%`);
+        .or(`first_name.ilike.%${token}%,last_name.ilike.%${token}%,company_name.ilike.%${token}%`);
       if (error) return res.status(500).json({ error: 'Failed to query clients' });
       clients = data || [];
     } else {
@@ -1527,7 +1530,8 @@ async function statlerTool(req, res, supabase) {
 
       if (clients.length === 0) {
         const stopWords = new Set(['and', 'the', 'for', 'with', 'to', 'of', 'in', 'at']);
-        const orConditions = tokens.filter(t => t.length > 2 && !stopWords.has(t.toLowerCase())).map(t => `first_name.ilike.%${t}%,last_name.ilike.%${t}%`).join(',');
+        // company_name too: a company client (Bill-To) is found by the name on its invoices.
+        const orConditions = tokens.filter(t => t.length > 2 && !stopWords.has(t.toLowerCase())).map(t => `first_name.ilike.%${t}%,last_name.ilike.%${t}%,company_name.ilike.%${t}%`).join(',');
         if (orConditions) {
           const { data: fallbackData, error: fallbackError } = await supabase
             .from('clients')
@@ -1551,11 +1555,13 @@ async function statlerTool(req, res, supabase) {
 
     const client = clients[0];
 
+    // Pay by BILLING client (Bill-To): the client's own jobs with no bill-to, plus any job
+    // billed to them. A service client's jobs billed to a company are the company's to pay.
     const { data: jobs, error: jobsErr } = await supabase
       .from('jobs')
       .select('id, total_amount')
       .eq('business_id', businessId)
-      .eq('client_id', client.id)
+      .or(billedToFilter(client.id))
       .eq('job_status', 'Completed')
       .neq('payment_status', 'Paid')
       .is('deleted_at', null)
@@ -1564,7 +1570,18 @@ async function statlerTool(req, res, supabase) {
       .limit(1);
 
     if (jobsErr) return res.status(500).json({ error: 'Failed to check existing jobs' });
-    if (!jobs || jobs.length === 0) return res.status(404).json({ error: `No unpaid completed jobs found for ${clientName}` });
+    if (!jobs || jobs.length === 0) {
+      const { data: billedAway } = await supabase
+        .from('jobs').select('id')
+        .eq('business_id', businessId).eq('client_id', client.id)
+        .not('bill_to_client_id', 'is', null)
+        .eq('job_status', 'Completed').neq('payment_status', 'Paid').is('deleted_at', null)
+        .limit(1);
+      if (billedAway && billedAway.length > 0) {
+        return res.status(200).json({ result: `${clientName} has no unpaid jobs of their own: their remaining unpaid jobs are billed to a company. Nothing was marked paid; ask which company paid.` });
+      }
+      return res.status(404).json({ error: `No unpaid completed jobs found for ${clientName}` });
+    }
 
     const job = jobs[0];
 

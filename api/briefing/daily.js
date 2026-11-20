@@ -255,7 +255,7 @@ async function runDailyBriefing({ req, toOverride, res }) {
     // Outstanding balances — completed jobs not fully paid
     const { data: unpaidJobs, error: unpaidErr } = await sb
       .from('jobs')
-      .select('id, scheduled_date, total_amount, clients!jobs_client_id_fkey(first_name, last_name)')
+      .select('id, scheduled_date, total_amount, bill_to_client_id, clients!jobs_client_id_fkey(first_name, last_name)')
       .eq('business_id', biz.id)
       .eq('job_status', 'Completed')
       .neq('payment_status', 'Paid')
@@ -263,6 +263,20 @@ async function runDailyBriefing({ req, toOverride, res }) {
       .order('scheduled_date', { ascending: false })
       .limit(10);
     if (unpaidErr) throw new Error(`unpaidJobs query failed for business ${biz.id}: ${unpaidErr.message}`);
+
+    // Bill-To: the row should name whoever owes (the company), not the service client.
+    const billToIds = [...new Set((unpaidJobs ?? []).map(j => j.bill_to_client_id).filter(Boolean))];
+    if (billToIds.length > 0) {
+      const { data: billToClients, error: billToErr } = await sb
+        .from('clients').select('id, first_name, last_name, company_name')
+        .eq('business_id', biz.id).in('id', billToIds);
+      if (billToErr) throw new Error(`bill-to clients query failed for business ${biz.id}: ${billToErr.message}`);
+      const byId = Object.fromEntries((billToClients ?? []).map(c => [c.id, c]));
+      for (const j of unpaidJobs ?? []) {
+        const c = byId[j.bill_to_client_id];
+        if (c) j.clients = { first_name: (c.company_name || '').trim() || c.first_name, last_name: (c.company_name || '').trim() ? '' : c.last_name };
+      }
+    }
 
     const todayCount = (todayJobs ?? []).length;
     const firstName = (biz.owner_name || 'Sandra').split(' ')[0];

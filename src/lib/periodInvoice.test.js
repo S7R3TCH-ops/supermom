@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   monthBounds, lastMonthStr, monthLabel, selectPeriodJobs, formatServiceDayList, buildPeriodLine, isPeriodInvoice,
+  invoiceIssuedTo, invoiceFileLabel,
 } from './periodInvoice';
 
 const BIZ = { hst_rate: 0.13, tax_enabled: true };
@@ -97,5 +98,25 @@ describe('isPeriodInvoice', () => {
     expect(isPeriodInvoice({ kind: 'job' })).toBe(false);
     expect(isPeriodInvoice({})).toBe(false);
     expect(isPeriodInvoice(null)).toBe(false);
+  });
+});
+
+describe('invoiceIssuedTo', () => {
+  it('a company shows only the company name, never the contact, with the unit on the street', () => {
+    const r = invoiceIssuedTo({ first_name: 'Sam', last_name: 'Roe', company_name: 'Acme Ltd', street: '9 Sample Rd', unit_number: '4', city: 'Georgetown', province: 'ON', postal_code: 'L7G 2B2', email: 'b@example.test' });
+    expect(r.name).toBe('Acme Ltd');
+    expect(r.street).toBe('4-9 Sample Rd');
+    expect(r.city).toBe('Georgetown, ON L7G 2B2');
+    expect(r.email).toBe('b@example.test');
+  });
+  it('an ordinary client is first + last name, unchanged', () => {
+    expect(invoiceIssuedTo({ first_name: 'Kate', last_name: 'Doe', street: '1 Main St' })).toMatchObject({ name: 'Kate Doe', street: '1 Main St' });
+    expect(invoiceIssuedTo({ first_name: 'Kate' }).name).toBe('Kate');
+    expect(invoiceIssuedTo(null).name).toBe('');
+  });
+  it('invoiceFileLabel prefers the company, then last name, then Client', () => {
+    expect(invoiceFileLabel({ company_name: 'Acme Ltd', last_name: 'Roe' })).toBe('Acme Ltd');
+    expect(invoiceFileLabel({ last_name: 'Doe' })).toBe('Doe');
+    expect(invoiceFileLabel({})).toBe('Client');
   });
 });

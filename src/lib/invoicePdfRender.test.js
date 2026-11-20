@@ -195,6 +195,39 @@ describe('buildInvoicePdfBuffer', () => {
     const pageCounts = [...buf.toString('latin1').matchAll(/\/Type\s*\/Pages[\s\S]*?\/Count\s+(\d+)/g)].map(m => Number(m[1]));
     expect(pageCounts).toEqual([1]);
   }, 30000);
+  // Bill-To (v0.13.122): a company period invoice is ONE combined line, whatever the job count.
+  it('renders a company period invoice (4 jobs, one line, mixed tax) on one page', async () => {
+    const jobs = [
+      makeJob('p1', '2026-10-05', '09:00:00', { pricing_type: 'Flat', flat_rate: 150, hst_amount: 19.5 }),
+      makeJob('p2', '2026-10-13', '09:00:00', { pricing_type: 'Flat', flat_rate: 150 }),
+      makeJob('p3', '2026-10-19', '09:00:00', { pricing_type: 'Flat', flat_rate: 150, tax_enabled: false }),
+      makeJob('p4', '2026-10-26', '09:00:00', { pricing_type: 'Flat', flat_rate: 150, additional_costs_json: [{ amount: 10, description: 'Supplies' }] }),
+    ];
+    const invoice = makeInvoice();
+    Object.assign(invoice, {
+      kind: 'period', period_start: '2026-10-01', period_end: '2026-10-31',
+      invoice_date: '2026-11-01', due_date: '2026-11-16', payments: [], balanceOwing: 700,
+      invoice_jobs: jobs.map(j => ({ job_id: j.id, jobs: j })),
+    });
+    invoice.clients = { first_name: 'Sam', last_name: 'Contact', company_name: 'Example Co', unit_number: '4', street: '9 Sample Rd', city: 'Georgetown', province: 'ON', postal_code: 'L7G 2B2', email: 'billing@example.test' };
+    const buf = await buildInvoicePdfBuffer(invoice);
+    expect(buf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+    const pageCounts = [...buf.toString('latin1').matchAll(/\/Type\s*\/Pages[\s\S]*?\/Count\s+(\d+)/g)].map(m => Number(m[1]));
+    expect(pageCounts).toEqual([1]);
+  }, 30000);
+
+  it('renders a paid company period receipt', async () => {
+    const jobs = [makeJob('p1', '2026-10-05', '09:00:00'), makeJob('p2', '2026-10-13', '09:00:00')];
+    const invoice = makeInvoice();
+    Object.assign(invoice, {
+      kind: 'period', period_start: '2026-10-01', period_end: '2026-10-31', isPaidInFull: true, balanceOwing: 0,
+      invoice_jobs: jobs.map(j => ({ job_id: j.id, jobs: j })),
+      payments: [{ id: 'pp', job_id: 'p1', amount: 339, payment_date: '2026-11-10', payment_method: 'e-Transfer' }],
+    });
+    invoice.clients = { first_name: 'Example Co', company_name: 'Example Co', email: 'billing@example.test' };
+    const buf = await buildInvoicePdfBuffer(invoice);
+    expect(buf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+  }, 30000);
 });
 
 

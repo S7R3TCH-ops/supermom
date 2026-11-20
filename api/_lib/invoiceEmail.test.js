@@ -78,6 +78,22 @@ describe('formatServiceDates', () => {
   });
 });
 
+describe('period (company) invoice email text', () => {
+  it('carries the period and the Net 15 due date; a receipt and a plain invoice do not get a due line', () => {
+    const base = { clientName: 'Sam', bizName: 'B', invoiceNumber: '2026-075', viewUrl: 'u' };
+    const t = buildInvoiceEmailText({ ...base, isReceipt: false, service: { label: 'Period', text: 'October 2026' }, dueDate: '2026-11-16' });
+    expect(t).toContain('Period: October 2026');
+    expect(t).toContain('Due: November 16, 2026');
+    expect(buildInvoiceEmailText({ ...base, isReceipt: true, service: { label: 'Period', text: 'October 2026' }, dueDate: '2026-11-16' })).not.toContain('Due:');
+    expect(buildInvoiceEmailText({ ...base, isReceipt: false })).not.toContain('Due:');
+  });
+  it('api/invoice.ts selects the company fields and uses the period for the email', () => {
+    const src = readFileSync(new URL('../invoice.ts', import.meta.url), 'utf8');
+    expect(src.match(/company_name, unit_number/g)).toHaveLength(3);
+    expect(src).toContain('isPeriodInvoice(invoiceData)');
+  });
+});
+
 describe('api/invoice.ts handleEmail wiring (regression guards)', () => {
   const src = readFileSync(new URL('../invoice.ts', import.meta.url), 'utf8');
   it('sends a text part, bcc, validates the recipient, and no longer fakes success without credentials', () => {

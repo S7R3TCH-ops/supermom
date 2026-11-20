@@ -102,7 +102,7 @@ export function safeAttachmentName(clientLastName, docLabel, invoiceNumber) {
 
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 
-function formatServiceDate(dateStr) {
+export function formatServiceDate(dateStr) {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(dateStr ?? ''));
   if (!m) return null;
   const month = MONTHS[parseInt(m[2], 10) - 1];
@@ -126,7 +126,7 @@ export function formatServiceDates(dates) {
 
 // Plain-text alternative. HTML-only mail with a lone attachment is a classic
 // spam signature; multipart/alternative with a real text body is not.
-export function buildInvoiceEmailText({ clientName, bizName, bizEmail, invoiceNumber, isReceipt, viewUrl, service }) {
+export function buildInvoiceEmailText({ clientName, bizName, bizEmail, invoiceNumber, isReceipt, viewUrl, service, dueDate }) {
   const docLabel = isReceipt ? 'Receipt' : 'Invoice';
   const biz = bizName || 'Supermom for Hire';
   const lines = [
@@ -137,6 +137,9 @@ export function buildInvoiceEmailText({ clientName, bizName, bizEmail, invoiceNu
       : `Your invoice #${invoiceNumber} from ${biz} is attached as a PDF.`,
   ];
   if (service) lines.push(`${service.label}: ${service.text}`);
+  // Period (company) invoices carry Net 15 terms; per-job invoices pass no dueDate.
+  const dueText = !isReceipt && dueDate ? formatServiceDate(dueDate) : null;
+  if (dueText) lines.push(`Due: ${dueText}`);
   lines.push('', `You can also view it online: ${viewUrl}`);
   if (!isReceipt) {
     lines.push('', `Payment: e-Transfer to ${bizEmail || 'sandra@supermomforhire.com'}`, `Reference: Invoice #${invoiceNumber}`);

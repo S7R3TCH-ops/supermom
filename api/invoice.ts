@@ -5,6 +5,7 @@ import { requireUser, canAccessBusiness } from './_lib/authGuard.js';
 import { decorateInvoiceWithBalances } from '../src/lib/invoiceBalances.js';
 import { logServerError } from './_lib/errorLog.js';
 import { APP_ORIGIN, invoiceViewUrl, normalizeRecipient, domainCanReceiveMail, safeAttachmentName, safeDisplayName, stripControl, buildInvoiceEmailText, formatServiceDates } from './_lib/invoiceEmail.js';
+import { isPeriodInvoice, monthLabel, invoiceFileLabel } from '../src/lib/periodInvoice.js';
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -107,13 +108,13 @@ async function handleDownload(req, res) {
   const sb = makeSupabase();
   const { data: invoice, error } = await sb
     .from('invoices')
-    .select('*, clients(id, first_name, last_name, street, city, province, postal_code, phone, email), businesses(id, name, address, city, province, postal_code, phone, email, hst_number, logo_url, hourly_rate, hst_rate, tax_enabled), invoice_jobs(job_id, jobs(id, scheduled_date, scheduled_time, service_name, pricing_type, actual_duration, estimated_hours, flat_rate, subtotal, additional_costs_json, additional_cost, additional_cost_notes, tax_enabled, hst_amount, job_status))')
+    .select('*, clients(id, first_name, last_name, company_name, unit_number, street, city, province, postal_code, phone, email), businesses(id, name, address, city, province, postal_code, phone, email, hst_number, logo_url, hourly_rate, hst_rate, tax_enabled), invoice_jobs(job_id, jobs(id, scheduled_date, scheduled_time, service_name, pricing_type, actual_duration, estimated_hours, flat_rate, subtotal, additional_costs_json, additional_cost, additional_cost_notes, tax_enabled, hst_amount, job_status))')
     .eq('id', id)
     .single();
 
   if (error || !invoice) return res.status(404).json({ error: 'Invoice not found' });
 
-  const lastName = invoice.clients?.last_name || 'Client';
+  const lastName = invoiceFileLabel(invoice.clients);
   const invoiceNumber = invoice.invoice_number || 'Invoice';
 
   try {
@@ -143,7 +144,7 @@ async function handleJsonRead(req, res) {
   const sb = makeSupabase();
   const { data: invoice, error } = await sb
     .from('invoices')
-    .select('*, clients(id, first_name, last_name, street, city, province, postal_code, phone, email), businesses(id, name, address, city, province, postal_code, phone, email, hst_number, logo_url, hourly_rate, hst_rate, tax_enabled), invoice_jobs(job_id, jobs(id, scheduled_date, scheduled_time, service_name, pricing_type, actual_duration, estimated_hours, flat_rate, subtotal, additional_costs_json, additional_cost, additional_cost_notes, tax_enabled, hst_amount, job_status, invoice_sent_at, receipt_sent_at))')
+    .select('*, clients(id, first_name, last_name, company_name, unit_number, street, city, province, postal_code, phone, email), businesses(id, name, address, city, province, postal_code, phone, email, hst_number, logo_url, hourly_rate, hst_rate, tax_enabled), invoice_jobs(job_id, jobs(id, scheduled_date, scheduled_time, service_name, pricing_type, actual_duration, estimated_hours, flat_rate, subtotal, additional_costs_json, additional_cost, additional_cost_notes, tax_enabled, hst_amount, job_status, invoice_sent_at, receipt_sent_at))')
     .eq('id', id)
     .single();
   if (error || !invoice) return res.status(404).json({ error: 'Invoice not found' });
@@ -180,7 +181,7 @@ async function handleEmail(req, res) {
 
   const { data: invoiceData } = await sb
     .from('invoices')
-    .select('*, clients(id, first_name, last_name, street, city, province, postal_code, phone, email), businesses(id, name, address, city, province, postal_code, phone, email, hst_number, logo_url, hourly_rate, hst_rate, tax_enabled), invoice_jobs(job_id, jobs(id, scheduled_date, scheduled_time, service_name, pricing_type, actual_duration, estimated_hours, flat_rate, subtotal, additional_costs_json, additional_cost, additional_cost_notes, tax_enabled, hst_amount, job_status))')
+    .select('*, clients(id, first_name, last_name, company_name, unit_number, street, city, province, postal_code, phone, email), businesses(id, name, address, city, province, postal_code, phone, email, hst_number, logo_url, hourly_rate, hst_rate, tax_enabled), invoice_jobs(job_id, jobs(id, scheduled_date, scheduled_time, service_name, pricing_type, actual_duration, estimated_hours, flat_rate, subtotal, additional_costs_json, additional_cost, additional_cost_notes, tax_enabled, hst_amount, job_status))')
     .eq('id', invoiceId)
     .single();
   if (!invoiceData) return res.status(404).json({ error: 'Invoice not found' });
@@ -236,7 +237,11 @@ async function handleEmail(req, res) {
 
   const fromAddress = 'invoice@supermomforhire.com';
   const docLabel = isReceipt ? 'Receipt' : 'Invoice';
-  const service = formatServiceDates((invoiceData.invoice_jobs ?? []).map(ij => ij.jobs?.scheduled_date));
+  // A period invoice names its month (subject + text + html) instead of a service-date range.
+  const periodInvoice = isPeriodInvoice(invoiceData);
+  const service = periodInvoice && invoiceData.period_start
+    ? { label: 'Period', text: monthLabel(invoiceData.period_start) }
+    : formatServiceDates((invoiceData.invoice_jobs ?? []).map(ij => ij.jobs?.scheduled_date));
 
   try {
     const viewUrl = invoiceViewUrl(invoiceId);
@@ -247,7 +252,7 @@ async function handleEmail(req, res) {
       // Copy to the sending mailbox: proof of what went out, and a visible trail for bounces.
       bcc: gmailUser,
       subject: `${docLabel} #${stripControl(invoiceNumber)}${service ? ` (${service.text})` : ''} from ${safeDisplayName(bizName)}`,
-      text: buildInvoiceEmailText({ clientName, bizName, bizEmail, invoiceNumber, isReceipt, viewUrl, service }),
+      text: buildInvoiceEmailText({ clientName, bizName, bizEmail, invoiceNumber, isReceipt, viewUrl, service, dueDate: periodInvoice ? invoiceData.due_date : null }),
       html: brandedEmailHtml({ clientName, bizName, bizEmail, invoiceNumber, isReceipt, viewUrl, service }),
       attachments: pdfBuffer ? [{
         filename: safeAttachmentName(clientLastName, docLabel, invoiceNumber),

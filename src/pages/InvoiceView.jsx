@@ -13,6 +13,7 @@ import { notifyDataChanged } from '../data/useData';
 import { logClientError } from '../lib/errorTracking';
 import { resolveEmailFailureOutcome, latestSentStamps } from '../lib/invoiceEmailOutcome';
 import { isStandalonePwa, fetchPdfFile, canShareFile, shareFile } from '../lib/pdfShare';
+import { isPeriodInvoice, buildPeriodLine, invoiceIssuedTo, invoiceFileLabel, monthLabel } from '../lib/periodInvoice';
 
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 
@@ -146,16 +147,23 @@ export default function InvoiceView() {
     .sort((a, b) => new Date(a.scheduled_date) - new Date(b.scheduled_date));
   const jobByIdMap     = Object.fromEntries(allInvoiceJobs.map(j => [j.id, j]));
   const isReceipt      = !!invoice.isPaidInFull;
-  const anyHourly      = allInvoiceJobs.some(j => j.pricing_type === 'Hourly');
+  // Company period invoice: ONE combined line (service + month, dates of service underneath).
+  // Mirrors api/_lib/invoicePdf.ts - keep both in sync.
+  const period         = isPeriodInvoice(invoice) ? buildPeriodLine({ periodStart: invoice.period_start, jobs: allInvoiceJobs, business: biz }) : null;
+  const anyHourly      = !period && allInvoiceJobs.some(j => j.pricing_type === 'Hourly');
   const allFinancials  = allInvoiceJobs.map(j => computeJobFinancials(j, biz));
   const aggSubtotal    = allFinancials.reduce((s, f) => s + f.subtotal, 0);
   const aggAdditional  = allFinancials.reduce((s, f) => s + f.additionalTotal, 0);
   const aggTax         = allFinancials.reduce((s, f) => s + f.taxAmount, 0);
   const aggTotal       = allFinancials.reduce((s, f) => s + f.total, 0);
   const aggTaxRate     = allFinancials[0]?.taxRate || 0;
+  const shownSubtotal  = period ? period.subtotal : aggSubtotal + aggAdditional;
+  const shownTax       = period ? period.hst : aggTax;
+  const shownTotal     = period ? period.total : aggTotal;
   const logoSrc    = biz.logo_url || '/branding/logo-final-white-bg.png';
   const bizCity    = [[biz.city, biz.province].filter(Boolean).join(', '), biz.postal_code].filter(Boolean).join(' ');
-  const clientCity = [[client.city, client.province].filter(Boolean).join(', '), client.postal_code].filter(Boolean).join(' ');
+  const issued     = invoiceIssuedTo(client);
+  const clientCity = issued.city;
 
   // Jobs the owner can mark paid: only jobs on THIS invoice with remaining balance
   const outstandingJobs = (invoice.invoiceJobBalances ?? [])
@@ -301,7 +309,7 @@ export default function InvoiceView() {
           invoiceId: id,
           clientEmail: client.email,
           clientName: client.first_name,
-          clientLastName: client.last_name,
+          clientLastName: invoiceFileLabel(client),
           invoiceNumber: invoice.invoice_number,
           bizName: biz.name || 'Supermom for Hire',
           bizEmail: biz.email,
@@ -354,7 +362,7 @@ export default function InvoiceView() {
   // iOS home-screen PWA has no browser chrome: navigating to the attachment PDF strands the user
   // on it. Fetch it and open the native share sheet instead (Save to Files, Print, Mail...).
   const standalone = isStandalonePwa();
-  const pdfFilename = `${client.last_name || 'Client'}_${docLabel}_${invoice.invoice_number || 'Invoice'}.pdf`;
+  const pdfFilename = `${invoiceFileLabel(client)}_${docLabel}_${invoice.invoice_number || 'Invoice'}.pdf`;
   // A held file is only valid for the current doc (invoice vs receipt can flip after a payment).
   const readyFile = pdfFile && pdfFile.name === pdfFilename ? pdfFile : null;
 
@@ -539,7 +547,7 @@ export default function InvoiceView() {
           <button
             onClick={() => {
               const prev = document.title;
-              document.title = `${client.last_name || 'Client'}_${docLabel}_${invoice.invoice_number || docLabel}`;
+              document.title = `${invoiceFileLabel(client)}_${docLabel}_${invoice.invoice_number || docLabel}`;
               window.print();
               setTimeout(() => { document.title = prev; }, 500);
             }}
@@ -752,8 +760,8 @@ export default function InvoiceView() {
         <div className="info-grid">
           <div>
             <div style={LABEL}>Issued to</div>
-            <div style={{ fontWeight: 600 }}>{client.first_name} {client.last_name}</div>
-            {client.street && <div style={{ color: '#555' }}>{client.street}</div>}
+            <div style={{ fontWeight: 600 }}>{issued.name}</div>
+            {issued.street && <div style={{ color: '#555' }}>{issued.street}</div>}
             {clientCity && <div style={{ color: '#555' }}>{clientCity}</div>}
             {client.phone && <div style={{ color: '#888' }}>{formatPhone(client.phone)}</div>}
             {client.email && <div style={{ color: '#888' }}>{client.email}</div>}
@@ -794,7 +802,24 @@ export default function InvoiceView() {
               </tr>
             </thead>
             <tbody style={{ fontSize: 13, lineHeight: 1.4 }}>
-              {allInvoiceJobs.map((j, idx) => {
+              {/* Period invoice: a single combined row, no per-job rows */}
+              {period && (
+                <tr style={{ borderBottom: '1px solid #f0f0f0' }}>
+                  <td style={{ padding: '8px 14px', color: '#555', verticalAlign: 'top', whiteSpace: 'nowrap' }}>
+                    {monthLabel(invoice.period_start) || '—'}
+                  </td>
+                  <td style={{ padding: '8px 14px', verticalAlign: 'top' }}>
+                    <div>{period.description}</div>
+                    {period.datesText && (
+                      <div style={{ fontSize: 11, color: '#888', marginTop: 2 }}>Dates of service: {period.datesText}</div>
+                    )}
+                  </td>
+                  <td style={{ textAlign: 'right', padding: '8px 14px', fontWeight: 600, verticalAlign: 'top' }}>
+                    ${period.subtotal.toFixed(2)}
+                  </td>
+                </tr>
+              )}
+              {(period ? [] : allInvoiceJobs).map((j, idx) => {
                 const f = allFinancials[idx];
                 return (
                   <Fragment key={j.id}>
@@ -853,14 +878,14 @@ export default function InvoiceView() {
             {/* 1. Subtotal */}
             <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 12px', fontSize: 13, color: '#555' }}>
               <div>Subtotal</div>
-              <div>${(aggSubtotal + aggAdditional).toFixed(2)}</div>
+              <div>${shownSubtotal.toFixed(2)}</div>
             </div>
 
             {/* 2. HST (only when > 0) */}
-            {aggTax > 0 && (
+            {shownTax > 0 && (
               <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 12px', fontSize: 13, color: '#555' }}>
                 <div>HST ({(aggTaxRate * 100).toFixed(0)}%)</div>
-                <div>${aggTax.toFixed(2)}</div>
+                <div>${shownTax.toFixed(2)}</div>
               </div>
             )}
 
@@ -868,7 +893,7 @@ export default function InvoiceView() {
             <div style={{ background: '#EAE2D8', padding: '8px 12px', marginTop: 4, marginBottom: 4, display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderRadius: 6 }}>
               <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '1px', textTransform: 'uppercase', color: '#555' }}>Invoice Total</div>
               <div className="inv-display" style={{ fontSize: 16, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
-                ${aggTotal.toFixed(2)}
+                ${shownTotal.toFixed(2)}
               </div>
             </div>
 

@@ -5,6 +5,7 @@
 
 import { computeJobFinancials } from './financialMath.js';
 import { billingClientId, addDaysToDateStr } from './billTo.js';
+import { streetLine } from './address.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -114,6 +115,24 @@ export function buildPeriodLine({ periodStart, jobs, business = null }) {
     datesText: formatServiceDayList(dates),
     count: list.length,
   };
+}
+
+/**
+ * The "Issued to" block (web view, PDF): a company shows ONLY the company name (never the
+ * contact person); everyone else shows first + last name as before. The street line carries
+ * the unit / apt. Shared so the PDF and web invoice render identically.
+ */
+export function invoiceIssuedTo(client) {
+  const c = client || {};
+  const company = String(c.company_name ?? '').trim();
+  const name = company || `${c.first_name || ''} ${c.last_name || ''}`.trim();
+  const city = [[c.city, c.province].filter(Boolean).join(', '), c.postal_code].filter(Boolean).join(' ');
+  return { name, street: streetLine(c.street, c.unit_number), city, phone: c.phone || '', email: c.email || '' };
+}
+
+/** Name used in the PDF filename: the company, else the client's last name. */
+export function invoiceFileLabel(client) {
+  return String(client?.company_name ?? '').trim() || client?.last_name || 'Client';
 }
 
 /** Email/web/PDF all treat these invoices the same way. */

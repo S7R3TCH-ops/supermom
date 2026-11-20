@@ -3,6 +3,7 @@ import { Document, Page, View, Text, Image, StyleSheet, renderToBuffer } from '@
 import { computeJobFinancials } from '../../src/lib/financialMath.js';
 import { getJobPaymentBadge, describeJobCalc } from '../../src/lib/invoiceBalances.js';
 import { formatPhone } from '../../src/lib/phone.js';
+import { isPeriodInvoice, buildPeriodLine, invoiceIssuedTo, monthLabel } from '../../src/lib/periodInvoice.js';
 
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 
@@ -140,13 +141,19 @@ function InvoiceDocument({ invoice }) {
     .sort((a, b) => new Date(a.scheduled_date).getTime() - new Date(b.scheduled_date).getTime());
   const jobById  = Object.fromEntries(allJobs.map(j => [j.id, j]));
   const isReceipt = !!invoice.isPaidInFull;
-  const anyHourly = allJobs.some(j => j.pricing_type === 'Hourly');
+  // Company period invoice: ONE combined line (service + month, dates of service underneath).
+  // Mirrors InvoiceView.jsx - keep both in sync.
+  const period   = isPeriodInvoice(invoice) ? buildPeriodLine({ periodStart: invoice.period_start, jobs: allJobs, business: biz }) : null;
+  const anyHourly = !period && allJobs.some(j => j.pricing_type === 'Hourly');
   const allF      = allJobs.map(j => computeJobFinancials(j, biz));
   const aggSubtotal   = allF.reduce((s, f) => s + f.subtotal, 0);
   const aggAdditional = allF.reduce((s, f) => s + f.additionalTotal, 0);
   const aggTax        = allF.reduce((s, f) => s + f.taxAmount, 0);
   const aggTotal      = allF.reduce((s, f) => s + f.total, 0);
   const aggTaxRate    = allF[0]?.taxRate || 0;
+  const shownSubtotal = period ? period.subtotal : aggSubtotal + aggAdditional;
+  const shownTax      = period ? period.hst : aggTax;
+  const shownTotal    = period ? period.total : aggTotal;
 
 
   const creditRow = (invoice.creditRemaining > 0.009)
@@ -156,7 +163,8 @@ function InvoiceDocument({ invoice }) {
     : null;
 
   const bizCity    = [[biz.city, biz.province].filter(Boolean).join(', '), biz.postal_code].filter(Boolean).join(' ');
-  const clientCity = [[client.city, client.province].filter(Boolean).join(', '), client.postal_code].filter(Boolean).join(' ');
+  const issued     = invoiceIssuedTo(client);
+  const clientCity = issued.city;
   const appBase    = process.env.APP_BASE_URL || 'https://app.supermomforhire.com';
   const logoUrl    = biz.logo_url?.startsWith('http') ? biz.logo_url : `${appBase}/branding/logo-final-white-bg.png`;
 
@@ -176,8 +184,8 @@ function InvoiceDocument({ invoice }) {
         V({ style: s.infoCol },
           T({ style: s.infoLabel }, 'Issued to'),
           T({ style: s.infoBlock },
-            T({ style: s.infoBold }, `${client.first_name || ''} ${client.last_name || ''}`.trim() || '—'),
-            client.street ? '\n' : null, client.street ? T({ style: s.infoMuted }, client.street) : null,
+            T({ style: s.infoBold }, issued.name || '—'),
+            issued.street ? '\n' : null, issued.street ? T({ style: s.infoMuted }, issued.street) : null,
             clientCity   ? '\n' : null, clientCity   ? T({ style: s.infoMuted }, clientCity)   : null,
             client.phone ? '\n' : null, client.phone ? T({ style: s.infoLight }, formatPhone(client.phone)) : null,
             client.email ? '\n' : null, client.email ? T({ style: s.infoLight }, client.email) : null,
@@ -213,7 +221,18 @@ function InvoiceDocument({ invoice }) {
       ),
 
       // ── Line items — one service row + additional costs per job ──
-      ...allJobs.flatMap((job, idx) => {
+      // Period invoice: a single combined row, then no per-job rows at all.
+      ...(period ? [
+        V({ key: 'period-line', style: s.tableRow },
+          V({ style: s.cDate }, T({ style: s.tdMuted }, monthLabel(invoice.period_start) || '—')),
+          V({ style: s.cDesc },
+            T({ style: { fontSize: 10, color: INK } }, period.description),
+            period.datesText ? T({ style: { fontSize: 7.5, color: LIGHT, marginTop: 2 } }, `Dates of service: ${period.datesText}`) : null,
+          ),
+          V({ style: s.cAmt }, T({ style: s.tdRight }, `$${period.subtotal.toFixed(2)}`)),
+        ),
+      ] : []),
+      ...(period ? [] : allJobs).flatMap((job, idx) => {
         const f = allF[idx];
         return [
           V({ key: `job-${job.id}`, style: s.tableRow },
@@ -259,17 +278,17 @@ function InvoiceDocument({ invoice }) {
           // 1. Subtotal
           V({ style: s.tRow },
             T({ style: s.tLabel }, 'Subtotal'),
-            T({ style: s.tVal   }, `$${(aggSubtotal + aggAdditional).toFixed(2)}`),
+            T({ style: s.tVal   }, `$${shownSubtotal.toFixed(2)}`),
           ),
           // 2. HST (only when > 0)
-          aggTax > 0 ? V({ style: s.tRow },
+          shownTax > 0 ? V({ style: s.tRow },
             T({ style: s.tLabel }, `HST (${(aggTaxRate * 100).toFixed(0)}%)`),
-            T({ style: s.tVal   }, `$${aggTax.toFixed(2)}`),
+            T({ style: s.tVal   }, `$${shownTax.toFixed(2)}`),
           ) : null,
           // 3. Invoice total
           V({ style: s.tDueRow },
             T({ style: s.tDueLabel }, 'Invoice Total'),
-            T({ style: s.tDueVal }, `$${aggTotal.toFixed(2)}`),
+            T({ style: s.tDueVal }, `$${shownTotal.toFixed(2)}`),
           ),
           // 4. Payments received (one line each: date · method · amount, with service + date of job if multi-job)
           invoice.payments?.length > 0 ? V({ style: { marginTop: 4, marginBottom: 2 } },

@@ -55,8 +55,10 @@ export default function PostJobSheet({ jobId, onClose }) {
   // *before* this sheet session — used to prompt keep/remove once this job is
   // fully paid, since "resolved and paid" often means the carried note is stale.
   const [hadCarriedNoteFromThisJob, setHadCarriedNoteFromThisJob] = useState(false);
-  // payStatus: 'paid' | 'partial' | 'unpaid'
-  const [payStatus, setPayStatus] = useState('paid');
+  // payStatus: 'paid' | 'partial' | 'unpaid'. A company-billed visit is never paid per visit
+  // (the company pays the monthly invoice), so it always completes unpaid.
+  const [payStatusPick, setPayStatus] = useState('paid');
+  const payStatus = billedElsewhere ? 'unpaid' : payStatusPick;
   const [busy, setBusy] = useState(false);
   // phase: 'form' | 'checking' | 'bundle' | 'nudge'
   const [phase, setPhase] = useState('form');
@@ -955,8 +957,16 @@ export default function PostJobSheet({ jobId, onClose }) {
           </div>
           </div>
 
-          {/* Section 2: Payment Toggle */}
-          {!isPaidRecord && (
+          {/* Section 2: Payment Toggle (company-billed visits are paid on the monthly invoice) */}
+          {!isPaidRecord && billedElsewhere && (
+          <div>
+          <SectionLabel>Payment</SectionLabel>
+          <div style={{ background: T.card, borderRadius: 12, padding: '12px 14px', border: `1px solid ${T.cardBorder}`, fontSize: 13, color: T.inkSub, lineHeight: 1.45 }}>
+            Billed to {billName || 'the company'} — paid on the monthly invoice.
+          </div>
+          </div>
+          )}
+          {!isPaidRecord && !billedElsewhere && (
           <div>
           <SectionLabel>Payment status</SectionLabel>
           <div style={{ display: 'flex', background: T.card, borderRadius: 12, padding: 4, border: `1px solid ${T.cardBorder}` }}>

@@ -424,6 +424,9 @@ export async function addJobsToInvoice(invoiceId, extraJobIds) {
           .eq('id', existing.invoice_id)
           .eq('business_id', businessId);
         if (voidErr) throw voidErr;
+      } else {
+        // The old invoice keeps its other jobs: its total must drop the job that just left.
+        await recalcInvoiceTotal(existing.invoice_id, businessId, bizData);
       }
     }
 
@@ -670,14 +673,66 @@ export async function createPeriodInvoice({ companyId, monthStr, invoiceDate, jo
     .single();
   if (invErr) throw invErr;
 
-  await addJobsToInvoice(invoice.id, ids);
+  // Remember where each job sat before, so a mid-way failure can put everything back.
+  const { data: priorLinks, error: priorErr } = await supabase.from('invoice_jobs')
+    .select('invoice_id, job_id').in('job_id', ids).eq('business_id', businessId);
+  if (priorErr) {
+    await discardFailedPeriodInvoice(invoice.id, businessId, [], []);
+    throw priorErr;
+  }
+  const oldInvoiceIds = [...new Set((priorLinks ?? []).map(l => l.invoice_id))];
+  let priorInvoices = [];
+  if (oldInvoiceIds.length) {
+    const { data: invs, error: invsErr } = await supabase.from('invoices')
+      .select('id, status, deleted_at').in('id', oldInvoiceIds).eq('business_id', businessId);
+    if (invsErr) {
+      await discardFailedPeriodInvoice(invoice.id, businessId, [], []);
+      throw invsErr;
+    }
+    priorInvoices = (invs ?? []).map(i => ({ ...i }));
+  }
 
-  if (await everyLinkedJobPaid(invoice.id, businessId)) {
-    const { error: paidErr } = await supabase.from('invoices')
-      .update({ status: 'Paid' }).eq('id', invoice.id).eq('business_id', businessId);
-    if (paidErr) throw paidErr;
+  try {
+    await addJobsToInvoice(invoice.id, ids);
+    if (await everyLinkedJobPaid(invoice.id, businessId)) {
+      const { error: paidErr } = await supabase.from('invoices')
+        .update({ status: 'Paid' }).eq('id', invoice.id).eq('business_id', businessId);
+      if (paidErr) throw paidErr;
+    }
+  } catch (err) {
+    // Not atomic server-side: compensate, then surface the original error.
+    await discardFailedPeriodInvoice(invoice.id, businessId, priorLinks ?? [], priorInvoices);
+    throw err;
   }
   return { invoiceId: invoice.id, invoiceNumber };
+}
+
+// Best-effort undo of a half-built period invoice: unlink what moved onto it, put the jobs back
+// on their old per-job invoices (restoring those invoices' status and totals), void the new one.
+// Cleanup errors are swallowed on purpose; the caller rethrows the original failure.
+async function discardFailedPeriodInvoice(invoiceId, businessId, priorLinks, priorInvoices) {
+  const step = async fn => { try { await fn(); } catch (e) { console.warn('period invoice cleanup step failed:', e); } };
+  await step(async () => {
+    await supabase.from('invoice_jobs').delete().eq('invoice_id', invoiceId).eq('business_id', businessId);
+  });
+  for (const l of priorLinks) {
+    await step(async () => {
+      const { data: back } = await supabase.from('invoice_jobs').select('id')
+        .eq('job_id', l.job_id).eq('business_id', businessId).maybeSingle();
+      if (!back) await supabase.from('invoice_jobs').insert({ business_id: businessId, invoice_id: l.invoice_id, job_id: l.job_id });
+    });
+  }
+  for (const inv of priorInvoices) {
+    await step(async () => {
+      await supabase.from('invoices').update({ status: inv.status, deleted_at: inv.deleted_at ?? null })
+        .eq('id', inv.id).eq('business_id', businessId);
+      await recalcInvoiceTotal(inv.id, businessId);
+    });
+  }
+  await step(async () => {
+    await supabase.from('invoices').update({ status: 'Void', deleted_at: new Date().toISOString() })
+      .eq('id', invoiceId).eq('business_id', businessId);
+  });
 }
 
 /**
@@ -690,6 +745,7 @@ export async function fetchInvoices() {
     .select('*, clients(first_name, last_name, company_name)')
     .eq('business_id', businessId)
     .is('deleted_at', null)
+    .neq('status', 'Void') // superseded per-job invoices stay in the DB but not in the lists
     .order('invoice_date', { ascending: false });
 
   if (error) throw error;
@@ -707,6 +763,7 @@ export async function fetchInvoicesByClientId(clientId) {
     .eq('business_id', businessId)
     .eq('client_id', clientId)
     .is('deleted_at', null)
+    .neq('status', 'Void')
     .order('invoice_date', { ascending: false });
 
   if (error) throw error;

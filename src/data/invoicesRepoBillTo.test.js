@@ -10,7 +10,7 @@ vi.mock('./currentBusiness', () => ({ getCurrentBusinessId: async () => 'biz-1' 
 
 const {
   generateInvoiceForJob, voidJobPayments, createPeriodInvoice, recalcInvoiceTotal,
-  fetchPeriodInvoiceCandidates, unlinkJobFromInvoice,
+  fetchPeriodInvoiceCandidates, unlinkJobFromInvoice, addJobsToInvoice,
 } = await import('./invoicesRepo');
 const { buildPeriodLine } = await import('../lib/periodInvoice');
 
@@ -184,6 +184,39 @@ describe('createPeriodInvoice', () => {
     expect(fake.db.invoices.find(i => i.id === 'latest').status).toBe('Draft');
   });
 
+  it('A6: a failure midway puts the jobs back on their old invoices and voids the new one', async () => {
+    fake = seed();
+    const realFrom = fake.supabase.from;
+    fake.supabase.from = t => {
+      const b = realFrom(t);
+      if (t === 'invoice_jobs') {
+        const ins = b.insert;
+        b.insert = row => (row.job_id === 'o19' && row.invoice_id !== 'old5' ? Promise.resolve({ data: null, error: new Error('boom') }) : ins(row));
+      }
+      return b;
+    };
+    await expect(createPeriodInvoice({ companyId: 'co', monthStr: '2026-10', invoiceDate: '2026-11-01', jobIds: ['o5', 'o13', 'o19'] })).rejects.toThrow('boom');
+    const created = fake.db.invoices.find(i => i.kind === 'period');
+    expect(created.status).toBe('Void');
+    expect(fake.db.invoice_jobs.filter(l => l.invoice_id === created.id)).toHaveLength(0);
+    expect(fake.db.invoice_jobs.map(l => `${l.invoice_id}:${l.job_id}`).sort()).toEqual(['old13:o13', 'old5:o5']);
+    expect(fake.db.invoices.find(i => i.id === 'old5').status).toBe('Draft');
+    expect(fake.db.invoices.find(i => i.id === 'old13').status).toBe('Draft');
+    expect(fake.db.invoices.find(i => i.id === 'old5').total_amount).toBe(169.5);
+  });
+
+  it('A6: moving one job off a multi-job invoice recalculates that invoice', async () => {
+    fake = createFakeSupabase({
+      businesses: [BIZ],
+      jobs: [job('a', '2026-10-05'), job('b', '2026-10-06')],
+      invoices: [inv('both', { total_amount: 339 }), inv('target')],
+      invoice_jobs: [link('both', 'a'), link('both', 'b')],
+    });
+    await addJobsToInvoice('target', ['a']);
+    expect(fake.db.invoices.find(i => i.id === 'both').total_amount).toBe(169.5);
+    expect(fake.db.invoices.find(i => i.id === 'target').total_amount).toBe(169.5);
+  });
+
   it('uses the invoice date\'s year for the number', async () => {
     fake = seed();
     const { invoiceNumber } = await createPeriodInvoice({ companyId: 'co', monthStr: '2026-12', invoiceDate: '2027-01-02', jobIds: [] }).catch(() => ({}));
@@ -270,6 +303,40 @@ describe('period line totals match recalcInvoiceTotal', () => {
     // c has tax off: HST only on a, b, d  => 0.13 * (33.33 + 33.33 + 160)
     expect(line.hst).toBeCloseTo(0.13 * (33.33 * 2 + 160), 1);
     expect(line.subtotal).toBe(33.33 * 3 + 160);
+  });
+});
+
+describe('period line total never differs from the stored total by a cent (A1)', () => {
+  const hourly = (id, hrs, rate, extra = {}) => job(id, '2026-10-05', { pricing_type: 'Hourly', flat_rate: rate, estimated_hours: hrs, actual_duration: hrs, ...extra });
+  const check = async jobs => {
+    fake = createFakeSupabase({
+      businesses: [BIZ], jobs, invoices: [inv('p1', { kind: 'period', client_id: 'co' })],
+      invoice_jobs: jobs.map(j => link('p1', j.id)),
+    });
+    const stored = await recalcInvoiceTotal('p1');
+    const line = buildPeriodLine({ periodStart: '2026-10-01', jobs, business: BIZ });
+    expect(line.total).toBe(stored);
+    expect(Math.round((line.subtotal + line.hst) * 100)).toBe(Math.round(stored * 100));
+    return { line, stored };
+  };
+
+  it('1 hourly job, 0.5h x $35 + 13% HST (the auditor repro)', async () => {
+    const { line, stored } = await check([hourly('a', 0.5, 35)]);
+    expect(line.subtotal).toBe(17.5);
+    expect(stored).toBe(line.total);
+  });
+
+  it('multi-job mixed case: odd hourly amounts, a tax-off job, extras', async () => {
+    await check([
+      hourly('a', 0.5, 35), hourly('b', 1.5, 41), hourly('c', 2.25, 33, { tax_enabled: false }),
+      job('d', '2026-10-26', { flat_rate: 149.99, additional_costs_json: [{ amount: 9.99 }] }),
+    ]);
+  });
+
+  it('holds for a sweep of hourly hours x rates', async () => {
+    for (const hrs of [0.5, 1, 1.5, 2.5, 3.75]) {
+      for (const rate of [25, 33, 35, 41, 47.5, 60]) await check([hourly('a', hrs, rate), hourly('b', hrs, rate + 1)]);
+    }
   });
 });
 

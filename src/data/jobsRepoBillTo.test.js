@@ -9,7 +9,7 @@ vi.mock('../lib/supabase', () => ({
 }));
 vi.mock('./currentBusiness', () => ({ getCurrentBusinessId: async () => 'biz-1' }));
 
-const { recordPayment, setJobBillTo, fetchOutstandingJobsForClient, fetchClientUnpaidBalance, createJob } = await import('./jobsRepo');
+const { recordPayment, setJobBillTo, fetchOutstandingJobsForClient, fetchClientUnpaidBalance, createJob, revertJobToPreCompletion, hardDeleteJob } = await import('./jobsRepo');
 
 const BIZ = { id: 'biz-1', hst_rate: 0.13, tax_enabled: false, hourly_rate: 60 };
 const job = (id, date, extra = {}) => ({
@@ -39,6 +39,7 @@ describe('billToChangeBlocker', () => {
     expect(billToChangeBlocker({ job: completed, invoice: { kind: 'job', status: 'Draft' }, invoiceJobs: [{ invoice_sent_at: '2026-10-01' }] })).toMatch(/emailed/);
     expect(billToChangeBlocker({ job: completed, invoice: { kind: 'job', status: 'Paid' }, invoiceJobs: [{ receipt_sent_at: '2026-10-01' }] })).toMatch(/emailed/);
     expect(billToChangeBlocker({ job: completed, hasCreditPayment: true })).toMatch(/credit/);
+    expect(billToChangeBlocker({ job: completed, hasIssuedCredit: true })).toMatch(/issued account credit/);
   });
   it('ignores a Void invoice', () => {
     expect(billToChangeBlocker({ job: completed, invoice: { kind: 'period', status: 'Void' } })).toBeNull();
@@ -207,5 +208,89 @@ describe('setJobBillTo', () => {
   it('a job whose Credit payment spent account credit is not movable', async () => {
     fake = seed({ payments: [{ id: 'p', business_id: 'biz-1', job_id: 'oct5', amount: 100, payment_method: 'Credit', is_void: false }] });
     await expect(setJobBillTo('oct5', 'co', 'this')).rejects.toThrow(/credit/);
+  });
+
+  it('A2: a job that issued overpay credit is not movable (the credit sits on the old billing client)', async () => {
+    fake = seed({ client_credits: [credit('ci', 'katie', 30, 'issued', 'oct5')] });
+    await expect(setJobBillTo('oct5', 'co', 'this')).rejects.toThrow(/issued account credit/);
+    expect(fake.db.jobs.find(j => j.id === 'oct5').bill_to_client_id).toBeNull();
+  });
+});
+
+describe('revertJobToPreCompletion / hardDeleteJob with Bill-To', () => {
+  const completed = (id, date, extra = {}) => job(id, date, { job_status: 'Completed', payment_status: 'Paid', ...extra });
+  const bal = cid => fake.db.client_credits.filter(c => c.client_id === cid).reduce((t, c) => t + c.amount, 0);
+
+  it('unwinds a credit deficit on the company ledger (billing client), leaving the service client alone', async () => {
+    // j1 (company-billed) overpaid -> $30 issued to the company; j2 (company-billed) spent it.
+    fake = createFakeSupabase({
+      businesses: [BIZ],
+      jobs: [completed('j1', '2026-10-05', { bill_to_client_id: 'co' }), completed('j2', '2026-10-06', { bill_to_client_id: 'co' })],
+      client_credits: [
+        credit('i1', 'co', 30, 'issued', 'j1'), credit('a2', 'co', -30, 'applied', 'j2'),
+        credit('k1', 'katie', 55, 'issued', 'old'),
+      ],
+      payments: [{ id: 'pay2', business_id: 'biz-1', job_id: 'j2', client_id: 'co', amount: 30, payment_method: 'Credit', is_void: false }],
+    });
+    await revertJobToPreCompletion('j1');
+    expect(fake.db.client_credits.some(c => c.job_id === 'j1')).toBe(false);
+    expect(bal('co')).toBeGreaterThanOrEqual(0); // deficit unwound by moving j2's credit back
+    expect(bal('katie')).toBe(55);
+    expect(fake.db.payments.find(p => p.id === 'pay2').is_void).toBe(true);
+  });
+
+  it('unwinds on the ledger the issued row was written to, even if the billing client changed since', async () => {
+    fake = createFakeSupabase({
+      businesses: [BIZ],
+      jobs: [completed('j1', '2026-10-05', { bill_to_client_id: 'co' }), completed('j2', '2026-10-06')],
+      client_credits: [credit('i1', 'katie', 30, 'issued', 'j1'), credit('a2', 'katie', -30, 'applied', 'j2')],
+      payments: [{ id: 'pay2', business_id: 'biz-1', job_id: 'j2', client_id: 'katie', amount: 30, payment_method: 'Credit', is_void: false }],
+    });
+    await revertJobToPreCompletion('j1');
+    expect(bal('katie')).toBeGreaterThanOrEqual(0);
+    expect(fake.db.payments.find(p => p.id === 'pay2').is_void).toBe(true);
+  });
+
+  it('A5: keeps an unsent period invoice Draft and recomputes its total from the jobs left', async () => {
+    fake = createFakeSupabase({
+      businesses: [{ ...BIZ, tax_enabled: true }],
+      jobs: [completed('j1', '2026-10-05', { bill_to_client_id: 'co' }), completed('j2', '2026-10-06', { bill_to_client_id: 'co' })],
+      invoices: [inv('p1', { client_id: 'co', kind: 'period', status: 'Draft', total_amount: 226 })],
+      invoice_jobs: [link('p1', 'j1'), link('p1', 'j2')],
+    });
+    await revertJobToPreCompletion('j1');
+    const p = fake.db.invoices.find(i => i.id === 'p1');
+    expect(p.status).toBe('Draft');
+    expect(p.total_amount).toBe(113); // 100 + 13% HST, business-aware
+    expect(fake.db.invoice_jobs.map(l => l.job_id)).toEqual(['j2']);
+  });
+
+  it('A5: refuses to revert or delete a job on a sent/paid period invoice, changing nothing', async () => {
+    for (const status of ['Sent', 'Paid']) {
+      fake = createFakeSupabase({
+        businesses: [BIZ],
+        jobs: [completed('j1', '2026-10-05', { bill_to_client_id: 'co' })],
+        invoices: [inv('p1', { client_id: 'co', kind: 'period', status })],
+        invoice_jobs: [link('p1', 'j1')],
+      });
+      await expect(revertJobToPreCompletion('j1')).rejects.toThrow(/already/);
+      await expect(hardDeleteJob('j1')).rejects.toThrow(/already/);
+      expect(fake.db.jobs).toHaveLength(1);
+      expect(fake.db.invoice_jobs).toHaveLength(1);
+      expect(fake.writes).toHaveLength(0);
+    }
+  });
+
+  it('A5: hardDeleteJob recalculates the invoice it leaves (and voids an emptied one)', async () => {
+    fake = createFakeSupabase({
+      businesses: [{ ...BIZ, tax_enabled: true }],
+      jobs: [completed('j1', '2026-10-05', { bill_to_client_id: 'co' }), completed('j2', '2026-10-06', { bill_to_client_id: 'co' })],
+      invoices: [inv('p1', { client_id: 'co', kind: 'period', status: 'Draft', total_amount: 226 })],
+      invoice_jobs: [link('p1', 'j1'), link('p1', 'j2')],
+    });
+    await hardDeleteJob('j1');
+    expect(fake.db.invoices.find(i => i.id === 'p1').total_amount).toBe(113);
+    await hardDeleteJob('j2');
+    expect(fake.db.invoices.find(i => i.id === 'p1').status).toBe('Void');
   });
 });

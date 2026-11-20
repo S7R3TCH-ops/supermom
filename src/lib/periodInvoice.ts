@@ -97,19 +97,24 @@ export function formatServiceDayList(dates: (string | null | undefined)[] | null
 
 /**
  * The single combined line + totals of a period invoice.
+ * Cents are taken per job from the job's TOTAL (the same number recalcInvoiceTotal and the
+ * balances use): totalCents = round(total*100), pretaxCents = round((subtotal+extras)*100),
+ * hstCents = totalCents - pretaxCents. So subtotal + hst == total == the stored invoice total
+ * to the cent (rounding pre-tax and tax separately can differ by a cent, e.g. 0.5h x $35 + 13%).
  *   subtotal = sum of each job's pre-tax amount (base + extras)
- *   hst      = sum of each job's own tax (per-job tax_enabled overrides hold)
- *   total    = subtotal + hst  (equals recalcInvoiceTotal's per-job sum, to the cent)
+ *   hst      = sum of each job's tax (per-job tax_enabled overrides hold), as the rounding remainder
+ *   total    = sum of each job's cent-rounded total
  */
 export function buildPeriodLine({ periodStart, jobs, business = null }: { periodStart?: string | null; jobs: Row[] | null | undefined; business?: Row | null }) {
   const list = (jobs ?? []).filter(Boolean);
   let subtotalCents = 0;
-  let hstCents = 0;
+  let totalCents = 0;
   for (const j of list) {
     const f = computeJobFinancials(j, business);
     subtotalCents += Math.round((f.subtotal + f.additionalTotal) * 100);
-    hstCents += Math.round(f.taxAmount * 100);
+    totalCents += Math.round(f.total * 100);
   }
+  const hstCents = totalCents - subtotalCents;
   const names = [...new Set(list.map(j => (j.service_name || '').trim()).filter(Boolean))];
   const service = names.length === 1 ? names[0] : 'Home services';
   const month = monthLabel(periodStart);
@@ -118,7 +123,7 @@ export function buildPeriodLine({ periodStart, jobs, business = null }: { period
     description: month ? `${service}, ${month}` : service,
     subtotal: subtotalCents / 100,
     hst: hstCents / 100,
-    total: (subtotalCents + hstCents) / 100,
+    total: totalCents / 100,
     dates,
     datesText: formatServiceDayList(dates),
     count: list.length,

@@ -31,7 +31,8 @@ describe('supermom_mark_paid honours Bill-To', () => {
     fake = createFakeSupabase({
       clients: [
         { id: 'katie', business_id: BIZ, first_name: 'Kate', last_name: 'Doe' },
-        { id: 'co', business_id: BIZ, first_name: 'Acme', last_name: 'Ltd', company_name: 'Acme Ltd' },
+        // A real blank-contact company: first_name mirrors the company name, last_name is empty.
+        { id: 'co', business_id: BIZ, first_name: 'Acme Ltd', last_name: null, company_name: 'Acme Ltd' },
       ],
       jobs: [job('mine', '2026-10-01'), job('billed', '2026-10-05', { bill_to_client_id: 'co' })],
     });

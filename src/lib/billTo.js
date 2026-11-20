@@ -30,7 +30,24 @@ export function normalizeBillTo(billToClientId, clientId) {
  * bill-to, plus any job billed to them.
  */
 export function billedToFilter(clientId) {
-  return `and(client_id.eq.${clientId},bill_to_client_id.is.null),bill_to_client_id.eq.${clientId}`;
+  const id = safeFilterId(clientId);
+  return `and(client_id.eq.${id},bill_to_client_id.is.null),bill_to_client_id.eq.${id}`;
+}
+
+/** Same idea, for "jobs this client was served on OR is billed for" (client or bill-to is them). */
+export function servedOrBilledFilter(clientId) {
+  const id = safeFilterId(clientId);
+  return `client_id.eq.${id},bill_to_client_id.eq.${id}`;
+}
+
+/**
+ * An id is interpolated into a PostgREST `or()` string, where `,` `(` `)` `.` are syntax.
+ * Real ids are UUIDs; anything with filter syntax in it is refused instead of interpolated.
+ */
+export function safeFilterId(id) {
+  const s = String(id ?? '');
+  if (!/^[A-Za-z0-9_-]+$/.test(s)) throw new Error('Invalid client id.');
+  return s;
 }
 
 /** Calendar-date math on YYYY-MM-DD strings (UTC, so no DST drift). */
@@ -52,14 +69,15 @@ export function periodInvoiceDueDate(invoiceDate) {
  * Scheduled jobs (and cancelled ones, which bill nothing) are always editable. A
  * Completed job is editable only while it hasn't been sent to anyone: not on a
  * period invoice, its per-job invoice never emailed (invoice_sent_at and
- * receipt_sent_at null on every job it carries), and not paid with account credit.
+ * receipt_sent_at null on every job it carries), not paid with account credit, and has not
+ * issued overpay credit (that credit sits on the old billing client's ledger).
  * A per-job invoice that merely shows Paid does NOT block (those are often just
  * "marked Paid to track it" and the move is what fixes them).
  *
  * invoice     - the job's linked invoice row ({ kind, status }) or null
  * invoiceJobs - every job on that invoice (needs invoice_sent_at / receipt_sent_at)
  */
-export function billToChangeBlocker({ job, invoice = null, invoiceJobs = [], hasCreditPayment = false }) {
+export function billToChangeBlocker({ job, invoice = null, invoiceJobs = [], hasCreditPayment = false, hasIssuedCredit = false }) {
   if (!job || job.job_status !== 'Completed') return null;
   const live = invoice && invoice.status !== 'Void' ? invoice : null;
   if (live?.kind === 'period') return 'it is already on a period invoice';
@@ -67,5 +85,6 @@ export function billToChangeBlocker({ job, invoice = null, invoiceJobs = [], has
     return 'its invoice was already emailed';
   }
   if (hasCreditPayment) return 'it was paid with account credit';
+  if (hasIssuedCredit) return 'it overpaid and issued account credit';
   return null;
 }

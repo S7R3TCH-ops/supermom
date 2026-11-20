@@ -1,6 +1,6 @@
 // Minimal in-memory stand-in for the supabase-js query builder, for repo tests.
 // Supports select / insert / update / delete with eq, neq, in, is, not(is null),
-// gte, lte, ilike('prefix%'), or(<and(..)|a.eq.v|a.is.null|a.in.(..)>), order, limit,
+// gte, lte, ilike('prefix%'), or(<and(..)|a.eq.v|a.is.null|a.in.(..)|a.ilike.%x%>), order, limit,
 // single, maybeSingle and head-count selects. Embeds: only `jobs(*)` / `invoices(*)` joins
 // on invoice_jobs (via job_id / invoice_id). Every write is logged.
 
@@ -17,6 +17,13 @@ function splitTop(str) {
   return out;
 }
 
+// ilike with % wildcards anywhere ('x%', '%x%', '%x'), case-insensitive.
+function ilikeMatch(value, pat) {
+  const esc = p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp('^' + pat.split('%').map(esc).join('.*') + '$', 'i');
+  return re.test(String(value ?? ''));
+}
+
 function matchTerm(term, row) {
   const and = /^and\((.*)\)$/.exec(term);
   if (and) return splitTop(and[1]).every(t => matchTerm(t, row));
@@ -26,6 +33,8 @@ function matchTerm(term, row) {
   if (isNull) return row[isNull[1]] == null;
   const eq = /^(\w+)\.eq\.(.*)$/.exec(term);
   if (eq) return String(row[eq[1]]) === eq[2];
+  const ilike = /^(\w+)\.ilike\.(.*)$/.exec(term);
+  if (ilike) return ilikeMatch(row[ilike[1]], ilike[2]);
   throw new Error(`fakeSupabase: unsupported or-term ${term}`);
 }
 
@@ -87,7 +96,7 @@ export function createFakeSupabase(initial = {}) {
       not: (c, _op, v) => { if (v === null) q.filters.push(r => r[c] != null); return b; },
       gte: (c, v) => { q.filters.push(r => r[c] >= v); return b; },
       lte: (c, v) => { q.filters.push(r => r[c] <= v); return b; },
-      ilike: (c, pat) => { const p = pat.replace(/%$/, '').toLowerCase(); q.filters.push(r => String(r[c] ?? '').toLowerCase().startsWith(p)); return b; },
+      ilike: (c, pat) => { q.filters.push(r => ilikeMatch(r[c], pat)); return b; },
       or: f => { q.filters.push(r => splitTop(f).some(t => matchTerm(t, r))); return b; },
       order: (col, o = {}) => { q.order = { col, ascending: o.ascending !== false }; return b; },
       limit: n => { q.limit = n; return b; },

@@ -5,11 +5,38 @@
 import { Buffer } from 'node:buffer';
 import { describe, it, expect } from 'vitest';
 import { buildInvoicePdfBuffer } from '../../api/_lib/invoicePdf';
+import { inflateSync } from 'node:zlib';
 import { describeJobCalc } from './invoiceBalances';
+import { computeJobFinancials } from './financialMath';
 
 // 1x1 transparent PNG
 const LOGO_DATA_URI =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+
+// Text shown in a rendered PDF (react-pdf writes standard-font text as hex strings in flate streams).
+function pdfText(buf) {
+  const raw = buf.toString('latin1');
+  const out = [];
+  let i = 0;
+  while (true) {
+    const st = raw.indexOf('stream', i);
+    if (st < 0) break;
+    const en = raw.indexOf('endstream', st);
+    let a = st + 6;
+    if (raw[a] === '\r') a++;
+    if (raw[a] === '\n') a++;
+    try {
+      const txt = inflateSync(buf.subarray(a, en)).toString('latin1');
+      for (const m of txt.matchAll(/\[((?:<[0-9a-fA-F]*>|[^\]])*)\]\s*TJ|<([0-9a-fA-F]+)>\s*Tj/g)) {
+        const parts = m[1] ? [...m[1].matchAll(/<([0-9a-fA-F]*)>/g)].map(x => x[1]) : [m[2]];
+        out.push(parts.map(h => Buffer.from(h, 'hex').toString('latin1')).join(''));
+      }
+    } catch { /* not a flate stream */ }
+    i = en + 9;
+  }
+  return out.join('\n');
+}
 
 function makeJob(id, date, time, overrides = {}) {
   return {
@@ -227,6 +254,29 @@ describe('buildInvoicePdfBuffer', () => {
     invoice.clients = { first_name: 'Example Co', company_name: 'Example Co', email: 'billing@example.test' };
     const buf = await buildInvoicePdfBuffer(invoice);
     expect(buf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+  }, 30000);
+  // Auditor A1: the Invoice Total on a period invoice must equal the stored/balance total to the cent.
+  it('period invoice total equals the sum of per-job cent-rounded totals (0.5h x $35 and a mixed case)', async () => {
+    const biz = { name: 'Supermom for Hire', tax_enabled: true, hst_rate: 0.13, logo_url: LOGO_DATA_URI };
+    const hourly = (id, date, hrs, rate) => makeJob(id, date, '09:00:00', { pricing_type: 'Hourly', flat_rate: rate, estimated_hours: hrs, actual_duration: hrs, tax_enabled: null });
+    const cases = [
+      [hourly('h1', '2026-10-05', 0.5, 35)],
+      [
+        hourly('m1', '2026-10-05', 0.5, 35),
+        hourly('m2', '2026-10-13', 1.5, 41),
+        makeJob('m3', '2026-10-19', '09:00:00', { pricing_type: 'Flat', flat_rate: 149.99, tax_enabled: false }),
+      ],
+    ];
+    for (const jobs of cases) {
+      const cents = jobs.reduce((c, j) => c + Math.round(computeJobFinancials(j, biz).total * 100), 0);
+      const invoice = makeInvoice();
+      Object.assign(invoice, {
+        kind: 'period', period_start: '2026-10-01', payments: [], businesses: biz,
+        invoice_jobs: jobs.map(j => ({ job_id: j.id, jobs: j })),
+      });
+      const text = pdfText(await buildInvoicePdfBuffer(invoice));
+      expect(text).toContain(`$${(cents / 100).toFixed(2)}`);
+    }
   }, 30000);
 });
 

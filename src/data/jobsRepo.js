@@ -5,11 +5,11 @@
 
 import { supabase, authHeaders } from '../lib/supabase';
 import { getCurrentBusinessId } from './currentBusiness';
-import { generateInvoiceForJob, unlinkJobFromInvoice } from './invoicesRepo';
+import { generateInvoiceForJob, unlinkJobFromInvoice, recalcInvoiceTotal } from './invoicesRepo';
 import { computeJobFinancials } from '../lib/financialMath';
 import { MONEY_FIELDS } from '../lib/jobDraftPolicy';
 import { composeTorontoISO as _composeTorontoISO } from '../lib/dateUtils';
-import { billingClientId, billedToFilter, normalizeBillTo, billToChangeBlocker } from '../lib/billTo';
+import { billingClientId, billedToFilter, servedOrBilledFilter, normalizeBillTo, billToChangeBlocker } from '../lib/billTo';
 import { setJobWorkers, markJobWorkerPaid, fetchJobWorkers, fetchJobWorkersForJobs } from './jobWorkersRepo';
 import { getClientCreditBalance, getJobIssuedCredit, applyCredit, issueCredit, moveCreditBackFromJob } from './creditsRepo';
 import { logClientError } from '../lib/errorTracking';
@@ -59,7 +59,7 @@ export async function fetchJobsByClientId(clientId) {
     .eq('business_id', businessId)
     // The client's own jobs plus any job billed to them (a company's profile lists the
     // service clients' jobs it pays for). toDisplayClient sorts out which is which.
-    .or(`client_id.eq.${clientId},bill_to_client_id.eq.${clientId}`)
+    .or(servedOrBilledFilter(clientId))
     .is('deleted_at', null)
     .order('scheduled_date', { ascending: false })
     .order('scheduled_time', { ascending: false });
@@ -502,6 +502,7 @@ export async function setJobBillTo(jobId, billToClientId, scope = 'this') {
   const invoiceByJob = new Map();
   const jobsByInvoice = new Map();
   const creditJobIds = new Set();
+  const issuedJobIds = new Set();
   if (completedIds.length > 0) {
     const { data: links, error: linkErr } = await supabase.from('invoice_jobs')
       .select('job_id, invoice_id').in('job_id', completedIds).eq('business_id', businessId);
@@ -531,6 +532,10 @@ export async function setJobBillTo(jobId, billToClientId, scope = 'this') {
       .eq('payment_method', 'Credit').eq('is_void', false);
     if (creditErr) throw creditErr;
     (creditPays ?? []).forEach(p => creditJobIds.add(p.job_id));
+    const { data: issuedRows, error: issuedErr } = await supabase.from('client_credits')
+      .select('job_id').in('job_id', completedIds).eq('business_id', businessId).eq('kind', 'issued');
+    if (issuedErr) throw issuedErr;
+    (issuedRows ?? []).forEach(r => issuedJobIds.add(r.job_id));
   }
 
   const eligible = [];
@@ -542,6 +547,7 @@ export async function setJobBillTo(jobId, billToClientId, scope = 'this') {
       invoice,
       invoiceJobs: invoice ? jobsByInvoice.get(invoice.id) : [],
       hasCreditPayment: creditJobIds.has(t.id),
+      hasIssuedCredit: issuedJobIds.has(t.id),
     });
     if (reason) {
       if (scope !== 'future') throw new Error(`Can't change Bill to on this job: ${reason}.`);
@@ -702,6 +708,21 @@ export async function archiveClientJobs(clientId) {
   if (error) throw error;
 }
 
+// A job on a period invoice that has been sent/paid is part of that invoice's record: reverting
+// or deleting it would silently change a document the company already holds.
+async function assertNotOnLockedPeriodInvoice(jobId, businessId, verb) {
+  const { data: link, error: linkErr } = await supabase.from('invoice_jobs')
+    .select('invoice_id').eq('job_id', jobId).eq('business_id', businessId).maybeSingle();
+  if (linkErr) throw linkErr;
+  if (!link) return;
+  const { data: inv, error: invErr } = await supabase.from('invoices')
+    .select('invoice_number, kind, status').eq('id', link.invoice_id).eq('business_id', businessId).maybeSingle();
+  if (invErr) throw invErr;
+  if (inv?.kind === 'period' && inv.status !== 'Draft' && inv.status !== 'Void') {
+    throw new Error(`Can't ${verb} this job: it is on invoice #${inv.invoice_number}, which is already ${inv.status}. Void or fix that invoice first.`);
+  }
+}
+
 export async function hardDeleteJob(id) {
   const businessId = await getCurrentBusinessId();
 
@@ -715,10 +736,13 @@ export async function hardDeleteJob(id) {
     .eq('pending_note_source_job_id', id);
   if (noteFetchErr) throw noteFetchErr;
 
+  await assertNotOnLockedPeriodInvoice(id, businessId, 'delete');
+
   const { error: delPayErr } = await supabase.from('payments').delete().eq('job_id', id).eq('business_id', businessId);
   if (delPayErr) throw delPayErr;
-  const { error: delLinkErr } = await supabase.from('invoice_jobs').delete().eq('job_id', id).eq('business_id', businessId);
-  if (delLinkErr) throw delLinkErr;
+  // Unlink through the shared helper so the invoice it leaves is recalculated (or voided if empty)
+  // instead of keeping a stale total.
+  await unlinkJobFromInvoice(id);
   const { error: delWorkersErr } = await supabase.from('job_workers').delete().eq('job_id', id).eq('business_id', businessId);
   if (delWorkersErr) throw delWorkersErr;
   const { error } = await supabase.from('jobs').delete().eq('id', id).eq('business_id', businessId);
@@ -746,8 +770,15 @@ export async function revertJobToPreCompletion(id) {
     .eq('business_id', businessId)
     .single();
   if (targetJobErr) throw targetJobErr;
-  // Credit this job issued/consumed lives on the billing client's ledger.
-  const clientId = billingClientId(targetJob);
+  await assertNotOnLockedPeriodInvoice(id, businessId, 'revert');
+
+  // Credit this job issued/consumed lives on whichever client's ledger the rows were written
+  // to: read the owners from the rows themselves (the billing client may have changed since),
+  // falling back to the current billing client.
+  const { data: creditOwners, error: ownersErr } = await supabase
+    .from('client_credits').select('client_id').eq('job_id', id).eq('business_id', businessId);
+  if (ownersErr) throw ownersErr;
+  const ledgerClientIds = [...new Set([...(creditOwners ?? []).map(r => r.client_id), billingClientId(targetJob)].filter(Boolean))];
 
   // 1. Void all payments for this job (never hard-delete)
   const { error: voidPayErr } = await supabase
@@ -769,7 +800,7 @@ export async function revertJobToPreCompletion(id) {
   // issued by this job was already consumed by other jobs), unwind those applications
   // newest-first using moveCreditBackFromJob until the deficit is eliminated.
   const unwoundJobIds = [];
-  if (clientId) {
+  for (const clientId of ledgerClientIds) {
     let balance = await getClientCreditBalance(businessId, clientId);
     let iterations = 0;
     while (balance < -0.009) {
@@ -818,15 +849,17 @@ export async function revertJobToPreCompletion(id) {
         .eq('id', invoice_id).eq('business_id', businessId);
       if (voidErr) throw voidErr;
     } else {
-      const jobIds = remaining.map(r => r.job_id);
-      const { data: jobs, error: jobsErr } = await supabase
-        .from('jobs').select('*').in('id', jobIds).eq('business_id', businessId);
-      if (jobsErr) throw jobsErr;
-      const newTotal = (jobs ?? []).reduce((s, j) => s + computeJobFinancials(j).total, 0);
-      const { error: totalErr } = await supabase.from('invoices')
-        .update({ total_amount: newTotal, status: 'Draft' })
-        .eq('id', invoice_id).eq('business_id', businessId);
-      if (totalErr) throw totalErr;
+      // Business-aware total from the jobs that remain (a period invoice here is Draft: the guard
+      // above refuses anything already sent/paid, so its status is left exactly as it was).
+      await recalcInvoiceTotal(invoice_id, businessId);
+      const { data: inv, error: invKindErr } = await supabase.from('invoices')
+        .select('kind').eq('id', invoice_id).eq('business_id', businessId).maybeSingle();
+      if (invKindErr) throw invKindErr;
+      if (inv?.kind !== 'period') {
+        const { error: statusErr } = await supabase.from('invoices')
+          .update({ status: 'Draft' }).eq('id', invoice_id).eq('business_id', businessId);
+        if (statusErr) throw statusErr;
+      }
     }
   }
 

@@ -14,6 +14,26 @@ export async function fetchPaymentsForJobs(supabase, businessId, jobIds, columns
     if (error) throw error;
     rows.push(...(data ?? []));
   }
+  // Each chunk is ordered on its own; re-sort the merge so the order holds across chunks.
+  return ids.length > 100
+    ? rows.sort((a, b) => String(a.payment_date ?? '').localeCompare(String(b.payment_date ?? '')))
+    : rows;
+}
+
+const JOB_COLUMNS = 'id, scheduled_date, scheduled_time, service_name, pricing_type, actual_duration, estimated_hours, flat_rate, subtotal, additional_costs_json, additional_cost, additional_cost_notes, tax_enabled, hst_amount, job_status';
+
+/** The invoice's own jobs by id, 100 per request (a long period invoice overflows one URL). */
+async function fetchInvoiceJobsById(supabase, businessId, ids) {
+  const rows = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await supabase.from('jobs').select(JOB_COLUMNS)
+      .in('id', ids.slice(i, i + 100))
+      .eq('business_id', businessId)
+      .eq('job_status', 'Completed')
+      .is('deleted_at', null);
+    if (error) throw error;
+    rows.push(...(data ?? []));
+  }
   return rows;
 }
 
@@ -44,20 +64,24 @@ export async function decorateInvoiceWithBalances(supabase, invoice) {
   // jobs with no bill-to, plus any job billed to them (a company's period invoice finds
   // the service clients' jobs). The invoice's own jobs are always included too, so a job
   // whose bill-to changed after it was linked can never silently drop off its invoice.
-  const jobFilter = `${billedToFilter(clientId)},id.in.(${[...invoiceJobIds].join(',')})`;
-  const [{ data: clientJobs, error: jobsErr }, { data: creditRows, error: creditErr }] = await Promise.all([
-    supabase.from('jobs').select('id, scheduled_date, scheduled_time, service_name, pricing_type, actual_duration, estimated_hours, flat_rate, subtotal, additional_costs_json, additional_cost, additional_cost_notes, tax_enabled, hst_amount, job_status')
-      .or(jobFilter)
+  const [{ data: billedJobs, error: jobsErr }, invoiceOwnJobs, { data: creditRows, error: creditErr }] = await Promise.all([
+    supabase.from('jobs').select(JOB_COLUMNS)
+      .or(billedToFilter(clientId))
       .eq('business_id', invoice.business_id)
       .eq('job_status', 'Completed')
       .is('deleted_at', null)
       .order('scheduled_date', { ascending: true }),
+    fetchInvoiceJobsById(supabase, invoice.business_id, [...invoiceJobIds]),
     supabase.from('client_credits').select('amount')
       .eq('client_id', clientId)
       .eq('business_id', invoice.business_id),
   ]);
   if (jobsErr) throw jobsErr;
   if (creditErr) throw creditErr;
+  const jobsById = new Map<string, any>();
+  for (const j of [...(billedJobs ?? []), ...invoiceOwnJobs]) jobsById.set(j.id, j);
+  const clientJobs = [...jobsById.values()].sort((a, b) =>
+    String(a.scheduled_date ?? '').localeCompare(String(b.scheduled_date ?? '')));
 
   // Payments are looked up by job (not payments.client_id): a company-billed job's
   // payments may be recorded under either client.

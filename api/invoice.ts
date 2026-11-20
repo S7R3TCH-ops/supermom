@@ -120,7 +120,7 @@ async function handleDownload(req, res) {
   try {
     const decorated = await decorateInvoiceWithBalances(sb, invoice);
     const label = decorated.isPaidInFull ? 'Receipt' : 'Invoice';
-    const filename = `${lastName}_${label}_${invoiceNumber}.pdf`;
+    const filename = safeAttachmentName(lastName, label, invoiceNumber);
     const pdfBuffer = await buildInvoicePdfBuffer(decorated);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

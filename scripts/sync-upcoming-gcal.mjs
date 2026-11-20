@@ -16,7 +16,7 @@ const today = new Date().toISOString().slice(0, 10);
 // Fetch all upcoming scheduled jobs (not deleted)
 const { data: jobs, error: jobsErr } = await sb
   .from('jobs')
-  .select('*, clients(*)')
+  .select('*, clients!jobs_client_id_fkey(*)')
   .is('deleted_at', null)
   .eq('job_status', 'Scheduled')
   .gte('scheduled_date', today)

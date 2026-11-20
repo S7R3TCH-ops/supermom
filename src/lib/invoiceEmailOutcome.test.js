@@ -115,7 +115,7 @@ describe('latestSentStamps', () => {
 describe('sent-at stamps survive the invoice JSON read path', () => {
   it('decorateInvoiceWithBalances leaves invoice_jobs[].jobs (and their stamps) untouched', async () => {
     const sb = { from: () => {
-      const b = { select: () => b, eq: () => b, is: () => b, order: () => b,
+      const b = { select: () => b, eq: () => b, is: () => b, order: () => b, or: () => b, in: () => b,
         then: (ok, err) => Promise.resolve({ data: [], error: null }).then(ok, err) };
       return b;
     } };

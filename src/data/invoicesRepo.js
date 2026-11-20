@@ -2,6 +2,10 @@ import { supabase } from '../lib/supabase';
 import { getCurrentBusinessId } from './currentBusiness';
 import { computeJobTotal, computeJobFinancials } from '../lib/financialMath';
 import { allocatePayment } from '../lib/paymentWaterfall';
+import { fetchPaymentsForJobs } from '../lib/invoiceBalances';
+import { billingClientId, billedToFilter, periodInvoiceDueDate } from '../lib/billTo';
+import { monthBounds, selectPeriodJobs } from '../lib/periodInvoice';
+import { getJobIssuedCredit, moveCreditBackFromJob } from './creditsRepo';
 
 /**
  * Computes an invoice's due date. In v0.13.100, the due date matches the
@@ -12,48 +16,11 @@ export function computeInvoiceDueDate(scheduledDate) {
 }
 
 /**
- * Generates a formal invoice for a job if one doesn't already exist.
- * Links it to the job via invoice_jobs.
+ * Next invoice number in the business's YYYY-NNN sequence for `year`.
+ * Period invoices pass the invoice date's year (a backdated invoice must not land
+ * in the wrong year); per-job invoices keep using the current year.
  */
-export async function generateInvoiceForJob(jobId) {
-  const businessId = await getCurrentBusinessId();
-
-  // 1. Check if job already has an invoice
-  const { data: existingLink } = await supabase
-    .from('invoice_jobs')
-    .select('invoice_id')
-    .eq('job_id', jobId)
-    .eq('business_id', businessId)
-    .maybeSingle();
-
-  // 2. Fetch job details
-  const { data: job, error: jobErr } = await supabase
-    .from('jobs')
-    .select('*, clients!jobs_client_id_fkey(*)')
-    .eq('id', jobId)
-    .eq('business_id', businessId)
-    .single();
-
-  if (jobErr) throw jobErr;
-
-  // Compute actual total using the central source of truth
-  const actualTotal = Math.round(computeJobTotal(job) * 100) / 100;
-
-  // Due date defaults to the invoice date (job scheduled date)
-  const dueDate = computeInvoiceDueDate(job.scheduled_date);
-
-  if (existingLink) {
-    const statusPatch = job.payment_status === 'Paid' ? { status: 'Paid' } : {};
-    const { error: updateErr } = await supabase.from('invoices')
-      .update({ total_amount: actualTotal, due_date: dueDate, ...statusPatch })
-      .eq('id', existingLink.invoice_id)
-      .eq('business_id', businessId);
-    if (updateErr) throw updateErr;
-    return existingLink.invoice_id;
-  }
-
-  // 3. Generate invoice number (YYYY-XXX)
-  const year = new Date().getFullYear();
+export async function nextInvoiceNumber(businessId, year) {
   const { data: lastInvoice } = await supabase
     .from('invoices')
     .select('invoice_number')
@@ -69,7 +36,87 @@ export async function generateInvoiceForJob(jobId) {
     const lastNum = parseInt(parts[1], 10);
     if (!isNaN(lastNum)) nextNum = lastNum + 1;
   }
-  const invoiceNumber = `${year}-${String(nextNum).padStart(3, '0')}`;
+  return `${year}-${String(nextNum).padStart(3, '0')}`;
+}
+
+/**
+ * True when every job linked to the invoice is fully paid (payment_status 'Paid').
+ * A multi-job invoice must not read Paid because one of its jobs is.
+ */
+async function everyLinkedJobPaid(invoiceId, businessId) {
+  const { data, error } = await supabase
+    .from('invoice_jobs')
+    .select('jobs(*)')
+    .eq('invoice_id', invoiceId)
+    .eq('business_id', businessId);
+  if (error) throw error;
+  const jobs = (data ?? []).map(l => l.jobs).filter(Boolean);
+  return jobs.length > 0 && jobs.every(j => j.payment_status === 'Paid');
+}
+
+/**
+ * Generates a formal invoice for a job if one doesn't already exist.
+ * Links it to the job via invoice_jobs.
+ *
+ * - Job already on an invoice (any kind): recalc that invoice's total from ALL its
+ *   jobs; never overwrite it with this one job's total or move its due date. Void
+ *   invoices are left alone. Status goes Paid only when every job on it is Paid.
+ * - Job billed to another client (bill-to company): no per-job invoice. The job
+ *   waits for a period invoice. Returns null.
+ */
+export async function generateInvoiceForJob(jobId) {
+  const businessId = await getCurrentBusinessId();
+
+  // 1. Check if job already has an invoice
+  const { data: existingLink } = await supabase
+    .from('invoice_jobs')
+    .select('invoice_id')
+    .eq('job_id', jobId)
+    .eq('business_id', businessId)
+    .maybeSingle();
+
+  if (existingLink) {
+    const { data: inv, error: invErr } = await supabase
+      .from('invoices')
+      .select('id, status')
+      .eq('id', existingLink.invoice_id)
+      .eq('business_id', businessId)
+      .maybeSingle();
+    if (invErr) throw invErr;
+    if (inv?.status === 'Void') return existingLink.invoice_id;
+
+    await recalcInvoiceTotal(existingLink.invoice_id, businessId);
+    if (await everyLinkedJobPaid(existingLink.invoice_id, businessId)) {
+      const { error: statusErr } = await supabase.from('invoices')
+        .update({ status: 'Paid' })
+        .eq('id', existingLink.invoice_id)
+        .eq('business_id', businessId);
+      if (statusErr) throw statusErr;
+    }
+    return existingLink.invoice_id;
+  }
+
+  // 2. Fetch job details
+  const { data: job, error: jobErr } = await supabase
+    .from('jobs')
+    .select('*, clients!jobs_client_id_fkey(*)')
+    .eq('id', jobId)
+    .eq('business_id', businessId)
+    .single();
+
+  if (jobErr) throw jobErr;
+
+  // Billed to a company: it goes on that company's period invoice instead.
+  if (billingClientId(job) !== job.client_id) return null;
+
+  // Compute actual total using the central source of truth
+  const actualTotal = Math.round(computeJobTotal(job) * 100) / 100;
+
+  // Due date defaults to the invoice date (job scheduled date)
+  const dueDate = computeInvoiceDueDate(job.scheduled_date);
+
+  // 3. Generate invoice number (YYYY-XXX)
+  const invoiceNumber = await nextInvoiceNumber(businessId, new Date().getFullYear());
 
   // 4. Create invoice
   const { data: invoice, error: invErr } = await supabase
@@ -414,8 +461,10 @@ export async function recalcInvoiceTotal(invoiceId, businessId = null, bizData =
     .eq('business_id', bid);
   if (allLinksErr) throw allLinksErr;
 
-  const newTotal = Math.round(
-    (allLinks ?? []).reduce((s, link) => s + computeJobFinancials(link.jobs, biz).total, 0) * 100
+  // Each job rounds to cents on its own, so the stored total always equals the sum of
+  // the per-job amounts the invoice (and its balances) show.
+  const newTotal = (allLinks ?? []).reduce(
+    (cents, link) => cents + Math.round(computeJobFinancials(link.jobs, biz).total * 100), 0
   ) / 100;
 
   const { error: totalErr } = await supabase.from('invoices')
@@ -428,13 +477,217 @@ export async function recalcInvoiceTotal(invoiceId, businessId = null, bizData =
 }
 
 /**
+ * Voids every non-void payment on the given jobs, whatever invoice_id they carry
+ * (jobs marked Paid just to track them have invoice_id null, which
+ * voidInvoiceSettlement cannot reach). Soft only: is_void = true, never a delete.
+ *
+ * - 'Credit' payments go back through moveCreditBackFromJob so the client's credit
+ *   ledger is restored (voiding the row alone would destroy the credit).
+ * - A job that issued overpay credit is refused up front (nothing written): reverse
+ *   that credit first, otherwise the voided money would leave a phantom credit.
+ * - Each job's payment_status is re-derived from what remains; a Paid invoice whose
+ *   job is no longer Paid goes back to Draft (same rule as voidInvoiceSettlement).
+ *
+ * @param {string[]} jobIds
+ * @returns {Promise<{voided:number}>}
+ */
+export async function voidJobPayments(jobIds) {
+  const ids = [...new Set((jobIds ?? []).filter(Boolean))];
+  if (ids.length === 0) return { voided: 0 };
+  const businessId = await getCurrentBusinessId();
+
+  const pays = await fetchPaymentsForJobs(supabase, businessId, ids, 'id, job_id, amount, payment_method');
+  if (pays.length === 0) return { voided: 0 };
+  const affected = [...new Set(pays.map(p => p.job_id))];
+
+  for (const jid of affected) {
+    if (await getJobIssuedCredit(businessId, jid)) {
+      throw new Error('A job on this list overpaid and issued account credit. Reverse that credit first, then try again.');
+    }
+  }
+
+  const creditJobs = new Set(pays.filter(p => p.payment_method === 'Credit').map(p => p.job_id));
+  const plainIds = pays.filter(p => p.payment_method !== 'Credit').map(p => p.id);
+  if (plainIds.length > 0) {
+    const { error: voidErr } = await supabase.from('payments')
+      .update({ is_void: true })
+      .in('id', plainIds)
+      .eq('business_id', businessId);
+    if (voidErr) throw voidErr;
+  }
+  for (const jid of creditJobs) await moveCreditBackFromJob(businessId, null, jid);
+
+  for (const jid of affected) {
+    const [{ data: job, error: jobErr }, { data: remaining, error: remainingErr }] = await Promise.all([
+      supabase.from('jobs').select('*').eq('id', jid).eq('business_id', businessId).single(),
+      supabase.from('payments').select('amount').eq('job_id', jid).eq('business_id', businessId).eq('is_void', false),
+    ]);
+    if (jobErr) throw jobErr;
+    if (remainingErr) throw remainingErr;
+    const paid = (remaining ?? []).reduce((sum, p) => sum + Number(p.amount), 0);
+    const total = Math.round(computeJobTotal(job) * 100) / 100;
+    const status = paid >= total - 0.01 && paid > 0 ? 'Paid' : paid > 0 ? 'Partial' : '';
+    const { error: statusErr } = await supabase.from('jobs').update({ payment_status: status })
+      .eq('id', jid).eq('business_id', businessId);
+    if (statusErr) throw statusErr;
+
+    if (status !== 'Paid') {
+      const { data: link, error: linkErr } = await supabase.from('invoice_jobs')
+        .select('invoice_id').eq('job_id', jid).eq('business_id', businessId).maybeSingle();
+      if (linkErr) throw linkErr;
+      if (link?.invoice_id) {
+        const { error: flipErr } = await supabase.from('invoices')
+          .update({ status: 'Draft' })
+          .eq('id', link.invoice_id).eq('business_id', businessId).eq('status', 'Paid');
+        if (flipErr) throw flipErr;
+      }
+    }
+  }
+
+  return { voided: pays.length };
+}
+
+/**
+ * Takes one job off whatever invoice it is on. The invoice is voided if that leaves
+ * it empty, otherwise its total is recalculated from the jobs that remain.
+ * (Same pattern as addJobsToInvoice's old-invoice handling.)
+ */
+export async function unlinkJobFromInvoice(jobId) {
+  const businessId = await getCurrentBusinessId();
+  const { data: link, error: linkErr } = await supabase.from('invoice_jobs')
+    .select('invoice_id').eq('job_id', jobId).eq('business_id', businessId).maybeSingle();
+  if (linkErr) throw linkErr;
+  if (!link) return null;
+
+  const { error: unlinkErr } = await supabase.from('invoice_jobs')
+    .delete().eq('job_id', jobId).eq('business_id', businessId);
+  if (unlinkErr) throw unlinkErr;
+
+  const { count, error: countErr } = await supabase.from('invoice_jobs')
+    .select('id', { count: 'exact', head: true })
+    .eq('invoice_id', link.invoice_id).eq('business_id', businessId);
+  if (countErr) throw countErr;
+
+  if ((count ?? 0) === 0) {
+    const { error: voidErr } = await supabase.from('invoices')
+      .update({ status: 'Void' }).eq('id', link.invoice_id).eq('business_id', businessId);
+    if (voidErr) throw voidErr;
+  } else {
+    await recalcInvoiceTotal(link.invoice_id, businessId);
+  }
+  return link.invoice_id;
+}
+
+const PERIOD_JOB_COLUMNS = 'id, client_id, bill_to_client_id, scheduled_date, scheduled_time, service_name, job_status, payment_status, pricing_type, actual_duration, estimated_hours, flat_rate, subtotal, additional_costs_json, additional_cost, additional_cost_notes, tax_enabled, hst_amount, deleted_at';
+
+/** Job ids (from `jobIds`) already sitting on a non-void period invoice. */
+async function fetchJobIdsOnPeriodInvoices(jobIds, businessId) {
+  const onPeriod = new Set();
+  if (!jobIds.length) return onPeriod;
+  const { data: links, error: linkErr } = await supabase.from('invoice_jobs')
+    .select('job_id, invoice_id').in('job_id', jobIds).eq('business_id', businessId);
+  if (linkErr) throw linkErr;
+  const invoiceIds = [...new Set((links ?? []).map(l => l.invoice_id))];
+  if (!invoiceIds.length) return onPeriod;
+  const { data: invs, error: invErr } = await supabase.from('invoices')
+    .select('id, kind, status').in('id', invoiceIds).eq('business_id', businessId);
+  if (invErr) throw invErr;
+  const periodIds = new Set((invs ?? []).filter(i => i.kind === 'period' && i.status !== 'Void').map(i => i.id));
+  for (const l of links ?? []) if (periodIds.has(l.invoice_id)) onPeriod.add(l.job_id);
+  return onPeriod;
+}
+
+/**
+ * Everything the "Create invoice for a month" sheet lists for one company + month
+ * (see selectPeriodJobs for the buckets). `today` is Toronto 'YYYY-MM-DD'.
+ */
+export async function fetchPeriodInvoiceCandidates(companyId, monthStr, today, business = null) {
+  const bounds = monthBounds(monthStr);
+  if (!bounds) throw new Error('Pick a valid month.');
+  const businessId = await getCurrentBusinessId();
+  const { data: jobs, error } = await supabase.from('jobs')
+    .select(PERIOD_JOB_COLUMNS)
+    .or(billedToFilter(companyId))
+    .eq('business_id', businessId)
+    .gte('scheduled_date', bounds.start)
+    .lte('scheduled_date', bounds.end)
+    .is('deleted_at', null)
+    .order('scheduled_date', { ascending: true });
+  if (error) throw error;
+  const rows = jobs ?? [];
+  const onPeriodJobIds = await fetchJobIdsOnPeriodInvoices(rows.map(j => j.id), businessId);
+  return { ...bounds, ...selectPeriodJobs({ jobs: rows, companyId, ...bounds, onPeriodJobIds, today, business }) };
+}
+
+/**
+ * Creates a Draft period invoice for a company: one invoice, the chosen jobs linked
+ * (their old per-job invoices are voided once empty, via addJobsToInvoice), total
+ * recalculated. Jobs are re-validated here against fresh DB rows: anything not
+ * Completed, not billed to the company, outside the month or already on a period
+ * invoice aborts the whole call before anything is written.
+ *
+ * Due date = invoice date + 15 days (Net 15, period invoices only).
+ *
+ * @param {{companyId:string, monthStr:string, invoiceDate:string, jobIds:string[]}} args
+ * @returns {Promise<{invoiceId:string, invoiceNumber:string}>}
+ */
+export async function createPeriodInvoice({ companyId, monthStr, invoiceDate, jobIds }) {
+  const bounds = monthBounds(monthStr);
+  if (!bounds) throw new Error('Pick a valid month.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(invoiceDate ?? '')) throw new Error('Pick an invoice date.');
+  const ids = [...new Set((jobIds ?? []).filter(Boolean))];
+  if (ids.length === 0) throw new Error('Nothing to invoice for that month.');
+  const businessId = await getCurrentBusinessId();
+
+  const { data: jobs, error: jobsErr } = await supabase.from('jobs')
+    .select(PERIOD_JOB_COLUMNS).in('id', ids).eq('business_id', businessId);
+  if (jobsErr) throw jobsErr;
+  const byId = new Map((jobs ?? []).map(j => [j.id, j]));
+  const onPeriod = await fetchJobIdsOnPeriodInvoices(ids, businessId);
+  for (const id of ids) {
+    const j = byId.get(id);
+    if (!j || j.deleted_at || j.job_status !== 'Completed' || billingClientId(j) !== companyId ||
+        j.scheduled_date < bounds.start || j.scheduled_date > bounds.end || onPeriod.has(id)) {
+      throw new Error('One of the jobs can no longer go on this invoice. Close the sheet and open it again.');
+    }
+  }
+
+  const invoiceNumber = await nextInvoiceNumber(businessId, Number(invoiceDate.slice(0, 4)));
+  const { data: invoice, error: invErr } = await supabase.from('invoices')
+    .insert({
+      business_id: businessId,
+      client_id: companyId,
+      invoice_number: invoiceNumber,
+      invoice_date: invoiceDate,
+      due_date: periodInvoiceDueDate(invoiceDate),
+      total_amount: 0,
+      status: 'Draft',
+      kind: 'period',
+      period_start: bounds.start,
+      period_end: bounds.end,
+    })
+    .select()
+    .single();
+  if (invErr) throw invErr;
+
+  await addJobsToInvoice(invoice.id, ids);
+
+  if (await everyLinkedJobPaid(invoice.id, businessId)) {
+    const { error: paidErr } = await supabase.from('invoices')
+      .update({ status: 'Paid' }).eq('id', invoice.id).eq('business_id', businessId);
+    if (paidErr) throw paidErr;
+  }
+  return { invoiceId: invoice.id, invoiceNumber };
+}
+
+/**
  * Fetches all invoices for the current business.
  */
 export async function fetchInvoices() {
   const businessId = await getCurrentBusinessId();
   const { data, error } = await supabase
     .from('invoices')
-    .select('*, clients(first_name, last_name)')
+    .select('*, clients(first_name, last_name, company_name)')
     .eq('business_id', businessId)
     .is('deleted_at', null)
     .order('invoice_date', { ascending: false });

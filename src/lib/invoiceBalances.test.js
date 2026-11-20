@@ -4,18 +4,20 @@ import { decorateInvoiceWithBalances, jobPaymentBadge, getJobPaymentBadge, descr
 // Stub of the two queries decorateInvoiceWithBalances makes: the client's
 // completed jobs and their non-void payments. The stub ignores filters (the
 // real filtering is SQL) — pass in exactly the rows the query would return.
-function stubSupabase({ jobs = [], payments = [] }) {
-  const resolveWith = rows => {
+function stubSupabase({ jobs = [], payments = [], credits = [], calls = [] }) {
+  const resolveWith = (rows, table) => {
     const builder = {
       select: () => builder,
-      eq: () => builder,
+      eq: (col, val) => { calls.push({ table, op: 'eq', col, val }); return builder; },
+      or: filter => { calls.push({ table, op: 'or', filter }); return builder; },
+      in: (col, vals) => { calls.push({ table, op: 'in', col, vals }); return builder; },
       is: () => builder,
       order: () => builder,
       then: (onOk, onErr) => Promise.resolve({ data: rows, error: null }).then(onOk, onErr),
     };
     return builder;
   };
-  return { from: table => resolveWith(table === 'jobs' ? jobs : payments) };
+  return { from: table => resolveWith(table === 'jobs' ? jobs : table === 'client_credits' ? credits : payments, table) };
 }
 
 const BIZ = { id: 'biz-1', hst_rate: 0.13, tax_enabled: false };
@@ -279,3 +281,99 @@ describe('describeJobCalc', () => {
   });
 });
 
+
+// --- Bill-To (v0.13.122): balances key on the billing client ---------------------------
+
+// In-memory supabase that really evaluates the jobs `.or(...)` filter the code sends
+// (and(client_id.eq.X,bill_to_client_id.is.null) | bill_to_client_id.eq.X | id.in.(...)),
+// so these tests fail if the filter ever stops excluding/including the right jobs.
+function splitTop(str) {
+  const out = []; let depth = 0; let cur = '';
+  for (const ch of str) {
+    if (ch === '(') depth++;
+    if (ch === ')') depth--;
+    if (ch === ',' && depth === 0) { out.push(cur); cur = ''; } else cur += ch;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+function matchTerm(term, row) {
+  const and = /^and\((.*)\)$/.exec(term);
+  if (and) return splitTop(and[1]).every(t => matchTerm(t, row));
+  const inM = /^(\w+)\.in\.\((.*)\)$/.exec(term);
+  if (inM) return inM[2].split(',').includes(row[inM[1]]);
+  const isNull = /^(\w+)\.is\.null$/.exec(term);
+  if (isNull) return row[isNull[1]] == null;
+  const eq = /^(\w+)\.eq\.(.*)$/.exec(term);
+  if (eq) return row[eq[1]] === eq[2];
+  throw new Error(`unsupported or-term ${term}`);
+}
+function memorySupabase({ jobs, payments = [], credits = [] }) {
+  const state = { paymentQueries: [] };
+  const from = table => {
+    let rows = table === 'jobs' ? jobs : table === 'payments' ? payments : credits;
+    const b = {
+      select: () => b,
+      or: f => { rows = rows.filter(r => splitTop(f).some(t => matchTerm(t, r))); return b; },
+      eq: (c, v) => { rows = rows.filter(r => r[c] === v || r[c] === undefined); return b; },
+      in: (c, vs) => { if (table === 'payments') state.paymentQueries.push(vs); rows = rows.filter(r => vs.includes(r[c])); return b; },
+      is: () => b,
+      order: () => b,
+      then: (ok, err) => Promise.resolve({ data: rows, error: null }).then(ok, err),
+    };
+    return b;
+  };
+  return { from, state };
+}
+
+describe('decorateInvoiceWithBalances with a bill-to company', () => {
+  const katieJob = (id, billTo, extra = {}) => job(id, 150, { client_id: 'katie', bill_to_client_id: billTo, ...extra });
+
+  it("a company period invoice finds the service client's jobs and their payments", async () => {
+    const jobs = [katieJob('j1', 'co'), katieJob('j2', 'co'), katieJob('own', null)];
+    const payments = [{ id: 'p1', job_id: 'j1', amount: 150, client_id: 'co', is_void: false, invoice_id: 'inv-1' }];
+    const sb = memorySupabase({ jobs, payments });
+    const inv = await decorateInvoiceWithBalances(sb, invoiceFor(['j1', 'j2'], { client_id: 'co', kind: 'period' }));
+    expect(inv.invoiceJobBalances.map(b => b.job.id).sort()).toEqual(['j1', 'j2']);
+    expect(inv.amountPaid).toBe(150);
+    expect(inv.balanceOwing).toBe(150);
+  });
+
+  it("the service client's own invoice does not see company-billed jobs", async () => {
+    const jobs = [katieJob('mine', null), katieJob('billed', 'co')];
+    const sb = memorySupabase({ jobs });
+    const inv = await decorateInvoiceWithBalances(sb, invoiceFor(['mine'], { client_id: 'katie' }));
+    expect(inv.invoiceJobBalances.map(b => b.job.id)).toEqual(['mine']);
+    expect(inv.otherOutstanding).toEqual([]);
+    expect(inv.runningTotalOwing).toBe(150);
+  });
+
+  it("a period invoice never lists the company's un-invoiced jobs as otherOutstanding", async () => {
+    const jobs = [katieJob('oct', 'co'), katieJob('nov', 'co')];
+    const sb = memorySupabase({ jobs });
+    const inv = await decorateInvoiceWithBalances(sb, invoiceFor(['oct'], { client_id: 'co', kind: 'period' }));
+    expect(inv.otherOutstanding).toEqual([]);
+    expect(inv.runningTotalOwing).toBe(150);
+  });
+
+  it('a normal invoice still lists the client\'s other unpaid jobs', async () => {
+    const jobs = [katieJob('a', null), katieJob('b', null)];
+    const sb = memorySupabase({ jobs });
+    const inv = await decorateInvoiceWithBalances(sb, invoiceFor(['a'], { client_id: 'katie' }));
+    expect(inv.otherOutstanding.map(b => b.job.id)).toEqual(['b']);
+  });
+
+  it('keeps a linked job even if its bill-to changed after linking', async () => {
+    const jobs = [katieJob('moved', 'someone-else')];
+    const sb = memorySupabase({ jobs });
+    const inv = await decorateInvoiceWithBalances(sb, invoiceFor(['moved'], { client_id: 'katie' }));
+    expect(inv.invoiceJobBalances.map(b => b.job.id)).toEqual(['moved']);
+  });
+
+  it('chunks payment lookups so a long history cannot overflow the URL', async () => {
+    const jobs = Array.from({ length: 230 }, (_, i) => katieJob(`j${i}`, null));
+    const sb = memorySupabase({ jobs });
+    await decorateInvoiceWithBalances(sb, invoiceFor(['j0'], { client_id: 'katie' }));
+    expect(sb.state.paymentQueries.map(q => q.length)).toEqual([100, 100, 30]);
+  });
+});

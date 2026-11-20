@@ -1,4 +1,21 @@
 import { computeJobFinancials } from './financialMath.js';
+import { billedToFilter } from './billTo.js';
+
+/** Non-void payments for a set of jobs. Chunked: long-history clients overflow a URL. */
+export async function fetchPaymentsForJobs(supabase, businessId, jobIds, columns = 'id, job_id, amount, payment_date, invoice_id, payment_method, created_at') {
+  const ids = [...new Set((jobIds ?? []).filter(Boolean))];
+  const rows = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await supabase.from('payments').select(columns)
+      .in('job_id', ids.slice(i, i + 100))
+      .eq('business_id', businessId)
+      .eq('is_void', false)
+      .order('payment_date', { ascending: true });
+    if (error) throw error;
+    rows.push(...(data ?? []));
+  }
+  return rows;
+}
 
 /**
  * Decorates a fetched invoice (with `clients`, `businesses`, `invoice_jobs.jobs` populated)
@@ -23,25 +40,28 @@ export async function decorateInvoiceWithBalances(supabase, invoice) {
   };
   if (!invoiceJobIds.size || !clientId) return { ...invoice, ...empty };
 
-  const [{ data: clientJobs, error: jobsErr }, { data: clientPayments, error: paymentsErr }, { data: creditRows, error: creditErr }] = await Promise.all([
+  // Jobs this invoice's client OWES for (billing client = invoice client): their own
+  // jobs with no bill-to, plus any job billed to them (a company's period invoice finds
+  // the service clients' jobs). The invoice's own jobs are always included too, so a job
+  // whose bill-to changed after it was linked can never silently drop off its invoice.
+  const jobFilter = `${billedToFilter(clientId)},id.in.(${[...invoiceJobIds].join(',')})`;
+  const [{ data: clientJobs, error: jobsErr }, { data: creditRows, error: creditErr }] = await Promise.all([
     supabase.from('jobs').select('id, scheduled_date, scheduled_time, service_name, pricing_type, actual_duration, estimated_hours, flat_rate, subtotal, additional_costs_json, additional_cost, additional_cost_notes, tax_enabled, hst_amount, job_status')
-      .eq('client_id', clientId)
+      .or(jobFilter)
       .eq('business_id', invoice.business_id)
       .eq('job_status', 'Completed')
       .is('deleted_at', null)
       .order('scheduled_date', { ascending: true }),
-    supabase.from('payments').select('id, job_id, amount, payment_date, invoice_id, payment_method, created_at')
-      .eq('client_id', clientId)
-      .eq('business_id', invoice.business_id)
-      .eq('is_void', false)
-      .order('payment_date', { ascending: true }),
     supabase.from('client_credits').select('amount')
       .eq('client_id', clientId)
       .eq('business_id', invoice.business_id),
   ]);
   if (jobsErr) throw jobsErr;
-  if (paymentsErr) throw paymentsErr;
   if (creditErr) throw creditErr;
+
+  // Payments are looked up by job (not payments.client_id): a company-billed job's
+  // payments may be recorded under either client.
+  const clientPayments = await fetchPaymentsForJobs(supabase, invoice.business_id, (clientJobs ?? []).map(j => j.id));
 
   const creditRemaining = Math.round((creditRows ?? []).reduce((s, r) => s + Number(r.amount), 0) * 100) / 100;
 
@@ -84,7 +104,11 @@ export async function decorateInvoiceWithBalances(supabase, invoice) {
   const isPaidInFull = invoiceJobBalances.length > 0 &&
     invoiceJobBalances.every(b => b.owing <= 0.01 && b.paid > 0);
 
-  const otherOutstanding = balances.filter(b => !invoiceJobIds.has(b.job.id) && b.owing > 0.01);
+  // A period invoice stands alone: its "other outstanding" would pull in the company's
+  // not-yet-invoiced jobs, and "pay in full" would settle them too.
+  const otherOutstanding = invoice.kind === 'period'
+    ? []
+    : balances.filter(b => !invoiceJobIds.has(b.job.id) && b.owing > 0.01);
 
   const paymentsByThisInvoice = {};
   (clientPayments ?? [])

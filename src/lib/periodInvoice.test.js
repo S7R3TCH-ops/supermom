@@ -43,7 +43,8 @@ describe('selectPeriodJobs', () => {
       job('own', '2026-10-10', { client_id: 'co', bill_to_client_id: null }),
     ];
     const r = selectPeriodJobs({ jobs, companyId: 'co', ...range, onPeriodJobIds: new Set(['onp']), today: '2026-11-20', business: BIZ });
-    expect(r.billable.map(j => j.id)).toEqual(['ok', 'own']);
+    // the company's OWN job ('own': client_id = company, no bill-to) is not a period-invoice job: it keeps its per-job invoice
+    expect(r.billable.map(j => j.id)).toEqual(['ok']);
   });
   it('flags past Scheduled jobs, marked-paid jobs and $0 jobs', () => {
     const jobs = [

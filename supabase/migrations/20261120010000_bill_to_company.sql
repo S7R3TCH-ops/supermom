@@ -111,6 +111,9 @@ BEGIN
 END
 $$;
 
+-- Make PostgREST pick up the new columns / FK immediately (the app selects them right away).
+NOTIFY pgrst, 'reload schema';
+
 -- Verify (read-only), expect 1 row per new column + both triggers + the constraint:
 --   select table_name, column_name from information_schema.columns
 --    where table_schema = 'public' and (

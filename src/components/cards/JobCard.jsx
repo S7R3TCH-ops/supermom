@@ -88,6 +88,8 @@ export default function JobCard({
           textTransform: 'uppercase', letterSpacing: '0.3px',
           background: S.pill, color: S.text,
           padding: '2px 6px', borderRadius: 4, flexShrink: 0, whiteSpace: 'nowrap',
+          // a long "BILLED TO <COMPANY>" label must not crush the client name at 390px
+          maxWidth: '48%', overflow: 'hidden', textOverflow: 'ellipsis',
         }}>
           {statusLabel}
         </span>

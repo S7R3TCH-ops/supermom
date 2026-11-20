@@ -4,14 +4,17 @@
 // import it.
 
 import { computeJobFinancials } from './financialMath.js';
-import { billingClientId, addDaysToDateStr } from './billTo.js';
+import { addDaysToDateStr } from './billTo.js';
 import { streetLine } from './address.js';
+
+// Loose row shapes: these helpers take raw Supabase job/client rows.
+type Row = Record<string, any>;
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** 'YYYY-MM' → { start: 'YYYY-MM-01', end: 'YYYY-MM-<last>' }; null if malformed. */
-export function monthBounds(monthStr) {
+export function monthBounds(monthStr: string | null | undefined): { start: string; end: string } | null {
   const m = /^(\d{4})-(\d{2})$/.exec(String(monthStr ?? ''));
   if (!m) return null;
   const y = Number(m[1]);
@@ -25,14 +28,14 @@ export function monthBounds(monthStr) {
 }
 
 /** The month before `todayStr` (YYYY-MM-DD) as 'YYYY-MM'. */
-export function lastMonthStr(todayStr) {
+export function lastMonthStr(todayStr: string): string {
   const [y, m] = todayStr.split('-').map(Number);
   const d = new Date(Date.UTC(y, m - 2, 1));
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
 /** 'YYYY-MM' (or any date string starting with it) → 'October 2026'. */
-export function monthLabel(monthOrDate) {
+export function monthLabel(monthOrDate: string | null | undefined): string {
   const m = /^(\d{4})-(\d{2})/.exec(String(monthOrDate ?? ''));
   if (!m || !MONTHS[Number(m[2]) - 1]) return '';
   return `${MONTHS[Number(m[2]) - 1]} ${m[1]}`;
@@ -50,16 +53,21 @@ export function monthLabel(monthOrDate) {
  *   notWrappedUp - past-date jobs in the month still Scheduled (won't be billed until Complete)
  *   markedPaid   - billable jobs whose payment_status is Paid/Partial (needs Sandra's call)
  *   zeroDollar   - billable jobs whose total is $0 (likely a missing rate)
+ * Only jobs explicitly billed TO the company (bill_to_client_id) qualify: the company's own jobs
+ * (client_id = company, no bill-to) keep their normal per-job invoices, which may already be emailed.
  * Cancelled, deleted, other-client and already-on-a-period-invoice jobs never appear.
  */
-export function selectPeriodJobs({ jobs, companyId, start, end, onPeriodJobIds = new Set(), today, business = null }) {
+export function selectPeriodJobs({ jobs, companyId, start, end, onPeriodJobIds = new Set<string>(), today, business = null }: {
+  jobs: Row[] | null | undefined; companyId: string; start: string; end: string;
+  onPeriodJobIds?: Set<string>; today?: string; business?: Row | null;
+}) {
   const inScope = (jobs ?? []).filter(j =>
     j && !j.deleted_at &&
-    billingClientId(j) === companyId &&
+    j.bill_to_client_id === companyId &&
     j.scheduled_date >= start && j.scheduled_date <= end &&
     !onPeriodJobIds.has(j.id));
 
-  const byDate = (a, b) => (a.scheduled_date < b.scheduled_date ? -1 : a.scheduled_date > b.scheduled_date ? 1 : 0);
+  const byDate = (a: Row, b: Row) => (a.scheduled_date < b.scheduled_date ? -1 : a.scheduled_date > b.scheduled_date ? 1 : 0);
   const billable = inScope.filter(j => j.job_status === 'Completed').sort(byDate);
   const notWrappedUp = inScope
     .filter(j => j.job_status === 'Scheduled' && today && j.scheduled_date < today)
@@ -73,11 +81,11 @@ export function selectPeriodJobs({ jobs, companyId, start, end, onPeriodJobIds =
  * "Oct 5, 13, 19, 26" - month shown when it changes ("Oct 28, Nov 4, 9").
  * Takes YYYY-MM-DD strings; de-duplicates and sorts.
  */
-export function formatServiceDayList(dates) {
+export function formatServiceDayList(dates: (string | null | undefined)[] | null | undefined): string {
   const days = [...new Set((dates ?? []).map(d => String(d ?? '').slice(0, 10)))]
     .filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d) && MONTHS_SHORT[Number(d.slice(5, 7)) - 1])
     .sort();
-  let prevMonth = null;
+  let prevMonth: string | null = null;
   return days.map(d => {
     const mo = d.slice(0, 7);
     const day = String(parseInt(d.slice(8, 10), 10));
@@ -93,7 +101,7 @@ export function formatServiceDayList(dates) {
  *   hst      = sum of each job's own tax (per-job tax_enabled overrides hold)
  *   total    = subtotal + hst  (equals recalcInvoiceTotal's per-job sum, to the cent)
  */
-export function buildPeriodLine({ periodStart, jobs, business = null }) {
+export function buildPeriodLine({ periodStart, jobs, business = null }: { periodStart?: string | null; jobs: Row[] | null | undefined; business?: Row | null }) {
   const list = (jobs ?? []).filter(Boolean);
   let subtotalCents = 0;
   let hstCents = 0;
@@ -122,7 +130,7 @@ export function buildPeriodLine({ periodStart, jobs, business = null }) {
  * contact person); everyone else shows first + last name as before. The street line carries
  * the unit / apt. Shared so the PDF and web invoice render identically.
  */
-export function invoiceIssuedTo(client) {
+export function invoiceIssuedTo(client: Row | null | undefined) {
   const c = client || {};
   const company = String(c.company_name ?? '').trim();
   const name = company || `${c.first_name || ''} ${c.last_name || ''}`.trim();
@@ -131,11 +139,11 @@ export function invoiceIssuedTo(client) {
 }
 
 /** Name used in the PDF filename: the company, else the client's last name. */
-export function invoiceFileLabel(client) {
+export function invoiceFileLabel(client: Row | null | undefined): string {
   return String(client?.company_name ?? '').trim() || client?.last_name || 'Client';
 }
 
 /** Email/web/PDF all treat these invoices the same way. */
-export function isPeriodInvoice(invoice) {
+export function isPeriodInvoice(invoice: Row | null | undefined): boolean {
   return invoice?.kind === 'period';
 }

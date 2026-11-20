@@ -225,6 +225,7 @@ describe('fetchPeriodInvoiceCandidates', () => {
         job('cancelled', '2026-10-14', { bill_to_client_id: 'co', job_status: 'Cancelled' }),
         job('onperiod', '2026-10-19', { bill_to_client_id: 'co' }),
         job('katie-own', '2026-10-20'),
+        job('co-own', '2026-10-22', { client_id: 'co' }),
         job('other-co', '2026-10-21', { bill_to_client_id: 'other' }),
         job('nov', '2026-11-04', { bill_to_client_id: 'co' }),
         job('unwrapped', '2026-10-26', { bill_to_client_id: 'co', job_status: 'Scheduled' }),

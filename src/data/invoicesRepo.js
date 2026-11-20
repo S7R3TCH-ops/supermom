@@ -3,7 +3,7 @@ import { getCurrentBusinessId } from './currentBusiness';
 import { computeJobTotal, computeJobFinancials } from '../lib/financialMath';
 import { allocatePayment } from '../lib/paymentWaterfall';
 import { fetchPaymentsForJobs } from '../lib/invoiceBalances';
-import { billingClientId, billedToFilter, periodInvoiceDueDate } from '../lib/billTo';
+import { billingClientId, periodInvoiceDueDate } from '../lib/billTo';
 import { monthBounds, selectPeriodJobs } from '../lib/periodInvoice';
 import { getJobIssuedCredit, moveCreditBackFromJob } from './creditsRepo';
 
@@ -607,7 +607,7 @@ export async function fetchPeriodInvoiceCandidates(companyId, monthStr, today, b
   const businessId = await getCurrentBusinessId();
   const { data: jobs, error } = await supabase.from('jobs')
     .select(PERIOD_JOB_COLUMNS)
-    .or(billedToFilter(companyId))
+    .eq('bill_to_client_id', companyId)
     .eq('business_id', businessId)
     .gte('scheduled_date', bounds.start)
     .lte('scheduled_date', bounds.end)
@@ -646,7 +646,7 @@ export async function createPeriodInvoice({ companyId, monthStr, invoiceDate, jo
   const onPeriod = await fetchJobIdsOnPeriodInvoices(ids, businessId);
   for (const id of ids) {
     const j = byId.get(id);
-    if (!j || j.deleted_at || j.job_status !== 'Completed' || billingClientId(j) !== companyId ||
+    if (!j || j.deleted_at || j.job_status !== 'Completed' || j.bill_to_client_id !== companyId ||
         j.scheduled_date < bounds.start || j.scheduled_date > bounds.end || onPeriod.has(id)) {
       throw new Error('One of the jobs can no longer go on this invoice. Close the sheet and open it again.');
     }

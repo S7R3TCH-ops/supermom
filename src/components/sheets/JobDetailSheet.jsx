@@ -14,6 +14,7 @@ import { recalcInvoiceTotal } from '../../data/invoicesRepo';
 import { openInvoice } from '../../lib/openInvoice';
 import { isBilledElsewhere } from '../../lib/billTo';
 import BillToPicker from '../ui/BillToPicker';
+import { fetchCompanyClients } from '../../data/clientsRepo';
 import { deriveJobStage, getPolicyMessage, validateJobDraft, buildFinancialPatch, isHoursLocked, resolveBillableHours } from '../../lib/jobDraftPolicy';
 import { useAuth } from '../../context/AuthContext';
 import { notifyDataChanged, useBusiness, useServices, useWorkers } from '../../data/useData';
@@ -365,16 +366,6 @@ export default function JobDetailSheet({ jobId, onClose }) {
         delete nextAiContext.drive_to_live;
       }
 
-      // Bill To moves through its own path (updateJob's series scopes skip Completed jobs and
-      // would also leave an emptied per-job invoice behind). Done first: if the move is
-      // refused (job already emailed / on a period invoice), nothing else gets saved.
-      const billToChanged = (form.bill_to_client_id || null) !== (job.bill_to_client_id || null);
-      let billToSkipped = [];
-      if (billToChanged) {
-        const res = await setJobBillTo(job.id, form.bill_to_client_id || null, job.template_id ? (form.billToScope || 'this') : 'this');
-        billToSkipped = res.skipped;
-      }
-
       await updateJob(job.id, {
         scheduled_date:  form.scheduled_date,
         scheduled_time:  form.scheduled_time,
@@ -396,11 +387,9 @@ export default function JobDetailSheet({ jobId, onClose }) {
         }, business),
         ai_context: nextAiContext,
       }, action);
-      if (invoiceId && !billToChanged) await recalcInvoiceTotal(invoiceId);
+      if (invoiceId) await recalcInvoiceTotal(invoiceId);
       setShowSeriesPicker(false);
-      showToast(billToSkipped.length > 0
-        ? `Job updated. ${billToSkipped.length} earlier visit${billToSkipped.length === 1 ? ' was' : 's were'} left on the old Bill to (already sent or invoiced).`
-        : 'Job updated');
+      showToast('Job updated');
     } catch (e) { setMutErr(e.message || String(e)); toast.error(e.message || String(e)); setBusy(false); }
   }
 
@@ -449,8 +438,6 @@ export default function JobDetailSheet({ jobId, onClose }) {
       worker_pay:      job.worker_pay != null ? String(job.worker_pay) : '',
       worker_paid:     job.worker_paid ?? false,
       tax_enabled:     job.tax_enabled ?? (business?.tax_enabled ?? false),
-      bill_to_client_id: job.bill_to_client_id || '',
-      billToScope:     'this',
     });
     setEditMode(true);
   }
@@ -549,6 +536,7 @@ export default function JobDetailSheet({ jobId, onClose }) {
             onRevertCancel={() => setRevertConfirm(false)}
             onRevert={handleRevertJob}
             onEdit={openEditMode}
+            onBillToSaved={showToast}
             onUpdate={(patch) => updateJob(job.id, patch).then(() => notifyDataChanged())}
             onToggleNoteDone={handleToggleNoteDone}
             priorUnpaid={priorUnpaid}
@@ -584,7 +572,7 @@ function ReadMode({
   isAdmin,
   showCancelForm, cancelReason, cancelBusy,
   onSetShowCancelForm, onSetCancelReason, onHandleCancel,
-  onClose, onMarkComplete, onMarkPaid, onMarkWorkerPaid, onCancelConfirm, onConfirmDelete, onDismissConfirm, onEdit, onUpdate, onToggleNoteDone, priorUnpaid,
+  onClose, onMarkComplete, onMarkPaid, onMarkWorkerPaid, onCancelConfirm, onConfirmDelete, onDismissConfirm, onEdit, onUpdate, onToggleNoteDone, priorUnpaid, onBillToSaved,
   showSeriesPicker, onSeriesChoice, pendingAction,
   hardDeleteConfirm, onHardDeleteConfirm, onHardDeleteCancel, onHardDelete,
   revertConfirm, onRevertConfirm, onRevertCancel, onRevert,
@@ -731,6 +719,8 @@ function ReadMode({
             <Row T={T} label={getWorkerLabel(business, job.assignee_type)} value={`${job.worker_name}${job.worker_pay != null ? ` · $${Number(job.worker_pay).toFixed(0)}` : ''}`} last />
           )}
         </InfoCard>
+
+        {!isCancelled && <BillToRow job={job} T={T} onSaved={onBillToSaved} />}
 
         <FinancialMathBreakdown job={job} business={business} payments={jobPayments} T={T} mode={mode} />
 
@@ -1155,21 +1145,6 @@ function EditMode({ job, stage, form, setForm, services, workers, business, T, m
             {services.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
         </Field>
-        {job.job_status !== 'Cancelled' && (
-          <Field T={T} label="Bill to">
-            <BillToPicker
-              T={T}
-              serviceClientId={job.client_id}
-              serviceClientName={job.client_name}
-              value={form.bill_to_client_id || ''}
-              onChange={v => set('bill_to_client_id', v)}
-              hasSeries={!!job.template_id}
-              changed={(form.bill_to_client_id || '') !== (job.bill_to_client_id || '')}
-              scope={form.billToScope || 'this'}
-              onScopeChange={v => set('billToScope', v)}
-            />
-          </Field>
-        )}
         <SectionDivider label="Financials" T={T} />
         <Field T={T} label="Pricing">
           <div style={{ display: 'flex', gap: 6 }}>
@@ -1335,6 +1310,73 @@ function EditMode({ job, stage, form, setForm, services, workers, business, T, m
 }
 
 function InfoCard({ T, children }) { return <div style={{ background: T.card, border: `1px solid ${T.cardBorder}`, borderRadius: 12, padding: '11px 13px', marginBottom: 10 }}>{children}</div>; }
+// "Bill to" for an existing job (Bill-To, v0.13.122). Its own save path (jobsRepo.setJobBillTo),
+// not the full Edit form: that would run a money save on a Paid job and ask for a series scope
+// twice. Shows nothing when the business has no company clients and this job has no bill-to.
+function BillToRow({ job, T, onSaved }) {
+  const { data: companies = [] } = useQuery({ queryKey: ['bill-to-companies'], queryFn: fetchCompanyClients, staleTime: 0 });
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState('');
+  const [scope, setScope] = useState('this');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const current = job.bill_to_client_id && job.bill_to_client_id !== job.client_id ? job.bill_to_client_id : '';
+  if (companies.length === 0 && !current) return null;
+
+  const currentName = current ? (job.billing_client_name || 'Company') : `${job.client_name || 'Client'} (themselves)`;
+  const changed = value !== current;
+
+  async function save() {
+    setBusy(true); setErr('');
+    try {
+      const res = await setJobBillTo(job.id, value || null, job.template_id ? scope : 'this');
+      onSaved?.(res.skipped.length > 0
+        ? `Bill to updated. ${res.skipped.length} earlier visit${res.skipped.length === 1 ? ' was' : 's were'} left as they were (already emailed or invoiced).`
+        : 'Bill to updated');
+    } catch (e) {
+      setErr(e.message || String(e));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <InfoCard T={T}>
+      {!open ? (
+        <button
+          type="button"
+          onClick={() => { setValue(current); setScope('this'); setErr(''); setOpen(true); }}
+          style={{ width: '100%', minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: T.font, textAlign: 'left' }}
+        >
+          <span style={{ fontSize: 11, color: T.inkMuted }}>Bill to</span>
+          <span style={{ fontSize: 13, color: T.ink, display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{currentName}</span>
+            <span aria-hidden="true" style={{ color: T.pink, fontWeight: 700 }}>Change ›</span>
+          </span>
+        </button>
+      ) : (
+        <div>
+          <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: '0.4px', textTransform: 'uppercase', color: T.inkMuted, marginBottom: 5 }}>Bill to</div>
+          <BillToPicker
+            T={T}
+            serviceClientId={job.client_id}
+            serviceClientName={job.client_name}
+            value={value}
+            onChange={setValue}
+            hasSeries={!!job.template_id}
+            changed={changed}
+            scope={scope}
+            onScopeChange={setScope}
+          />
+          {err && <div role="alert" style={{ fontSize: 12, color: '#DC2626', marginTop: 8 }}>{err}</div>}
+          <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+            <Btn onClick={() => setOpen(false)} disabled={busy} bg={T.card} border={`1.5px solid ${T.cardBorder}`} color={T.inkSub} T={T} style={{ flex: 1 }}>Cancel</Btn>
+            <Btn onClick={save} disabled={busy || !changed} bg={T.pink} color="white" T={T} style={{ flex: 1 }}>{busy ? 'Saving…' : 'Save'}</Btn>
+          </div>
+        </div>
+      )}
+    </InfoCard>
+  );
+}
 function Row({ T, label, value, last, serif, tabular, highlight }) { return <><div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', padding: '6px 0' }}><span style={{ fontSize: 11, color: T.inkMuted }}>{label}</span><span style={{ fontFamily: serif ? T.serif : T.font, fontSize: 13, color: highlight ? '#22C55E' : T.ink, fontWeight: highlight ? 700 : undefined, fontVariantNumeric: tabular ? 'tabular-nums' : undefined }}>{value}</span></div>{!last && <div style={{ height: 1, background: T.cardBorder }} />}</>; }
 function Pill({ bg, border, color, children }) { return <span style={{ padding: '3px 8px', borderRadius: 20, background: bg, border: `1px solid ${border}`, fontSize: 10.5, fontWeight: 600, color }}>{children}</span>; }
 function Btn({ onClick, disabled, bg, border, color, children, T, style: extra }) { return <button onClick={onClick} disabled={disabled} style={{ padding: '11px 14px', borderRadius: 12, background: bg, border: border || 'none', color, fontFamily: T.font, fontSize: 13, fontWeight: 600, cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.6 : 1, width: '100%', ...extra }}>{children}</button>; }

@@ -710,7 +710,7 @@ export default function Finance() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {(showAllInvoices ? invoices : invoices.slice(0, 3)).map(inv => {
                 const clientName = inv.clients
-                  ? [inv.clients.first_name, inv.clients.last_name].filter(Boolean).join(' ')
+                  ? (inv.clients.company_name?.trim() || [inv.clients.first_name, inv.clients.last_name].filter(Boolean).join(' '))
                   : '';
                 return (
                   <button

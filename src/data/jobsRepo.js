@@ -5,10 +5,11 @@
 
 import { supabase, authHeaders } from '../lib/supabase';
 import { getCurrentBusinessId } from './currentBusiness';
-import { generateInvoiceForJob } from './invoicesRepo';
+import { generateInvoiceForJob, unlinkJobFromInvoice } from './invoicesRepo';
 import { computeJobFinancials } from '../lib/financialMath';
 import { MONEY_FIELDS } from '../lib/jobDraftPolicy';
 import { composeTorontoISO as _composeTorontoISO } from '../lib/dateUtils';
+import { billingClientId, billedToFilter, normalizeBillTo, billToChangeBlocker } from '../lib/billTo';
 import { setJobWorkers, markJobWorkerPaid, fetchJobWorkers, fetchJobWorkersForJobs } from './jobWorkersRepo';
 import { getClientCreditBalance, getJobIssuedCredit, applyCredit, issueCredit, moveCreditBackFromJob } from './creditsRepo';
 import { logClientError } from '../lib/errorTracking';
@@ -24,7 +25,7 @@ function assertWrote(data, op) {
 // legacy rates, cron timestamps). completion_notes included — job cards show it once a job is
 // Completed (see JobCard.jsx). fetchJobById keeps * for full detail view.
 const SELECT_LIST = [
-  'id', 'business_id', 'client_id', 'service_id', 'template_id', 'service_name',
+  'id', 'business_id', 'client_id', 'bill_to_client_id', 'service_id', 'template_id', 'service_name',
   'scheduled_date', 'scheduled_time', 'pricing_type', 'estimated_hours',
   'actual_duration', 'flat_rate', 'tax_enabled', 'hst_rate', 'subtotal', 'hst_amount',
   'additional_cost', 'additional_cost_notes', 'additional_costs_json', 'total_amount',
@@ -56,7 +57,9 @@ export async function fetchJobsByClientId(clientId) {
     .from('jobs')
     .select(SELECT_LIST)
     .eq('business_id', businessId)
-    .eq('client_id', clientId)
+    // The client's own jobs plus any job billed to them (a company's profile lists the
+    // service clients' jobs it pays for). toDisplayClient sorts out which is which.
+    .or(`client_id.eq.${clientId},bill_to_client_id.eq.${clientId}`)
     .is('deleted_at', null)
     .order('scheduled_date', { ascending: false })
     .order('scheduled_time', { ascending: false });
@@ -116,6 +119,21 @@ export async function fetchJobById(id) {
   const { clients: _dropped, ...jobRow } = data;
   const jobWorkers = await fetchJobWorkers(id);
 
+  // Bill-to company name, resolved in JS (not a PostgREST embed: the second jobs->clients
+  // FK would make an un-hinted embed ambiguous, and fresh FKs are not embedded here).
+  let billing_client_name = null;
+  if (data.bill_to_client_id && data.bill_to_client_id !== data.client_id) {
+    const { data: bc } = await supabase
+      .from('clients')
+      .select('first_name, last_name, company_name')
+      .eq('id', data.bill_to_client_id)
+      .eq('business_id', businessId)
+      .maybeSingle();
+    billing_client_name = bc
+      ? (bc.company_name?.trim() || [bc.first_name, bc.last_name].filter(Boolean).join(' ') || null)
+      : null;
+  }
+
   let client_recent_notes = [];
   if (data.client_id) {
     const { data: recentNotes } = await supabase
@@ -134,6 +152,7 @@ export async function fetchJobById(id) {
   return {
     ...decorateJob({ ...jobRow, workers: jobWorkers }),
     client_name: clientName,
+    billing_client_name,
     client_notes: c?.notes || '',
     client_ai_context: c?.ai_context || {},
     client_tags: c?.tags || [],
@@ -153,6 +172,8 @@ export async function fetchJobById(id) {
  * frontend bundle. Uses computeJobFinancials() per CLAUDE.md's "never read
  * total_amount raw" rule rather than the server's raw-column read.
  * Returns { amount, oldestDate } or null when nothing is owed.
+ * `clientId` is the BILLING client: jobs billed to a company count against the
+ * company, not the service client (Bill-To, v0.13.122).
  */
 export async function fetchClientUnpaidBalance(clientId, excludeJobId, business) {
   if (!clientId) return null;
@@ -162,7 +183,7 @@ export async function fetchClientUnpaidBalance(clientId, excludeJobId, business)
   const { data: priorJobs, error: jobsErr } = await supabase
     .from('jobs')
     .select('id, scheduled_date, pricing_type, actual_duration, estimated_hours, flat_rate, subtotal, additional_costs_json, additional_cost, additional_cost_notes, tax_enabled, hst_amount, job_status')
-    .eq('client_id', clientId)
+    .or(billedToFilter(clientId))
     .eq('business_id', businessId)
     .eq('job_status', 'Completed')
     .is('deleted_at', null)
@@ -235,6 +256,8 @@ async function createRecurringSeries(payload, businessId, assignWorkerId, assign
       estimated_hours: payload.estimated_hours,
       flat_rate: payload.flat_rate,
       notes: payload.job_notes,
+      // Series default Bill To: new visits inherit it (Bill-To, v0.13.122).
+      bill_to_client_id: normalizeBillTo(payload.bill_to_client_id, payload.client_id),
     })
     .select()
     .single();
@@ -417,12 +440,149 @@ export async function updateJob(id, patch, seriesAction = 'this') {
         estimated_hours: cleanPatch.estimated_hours,
         flat_rate: cleanPatch.flat_rate,
         notes: cleanPatch.job_notes,
+        ...('bill_to_client_id' in cleanPatch ? { bill_to_client_id: cleanPatch.bill_to_client_id } : {}),
       })
       .eq('id', job.template_id)
       .eq('business_id', businessId);
   }
 
   return decorateJob(data.find(j => j.id === id) || data[0]);
+}
+
+/**
+ * Sets (or clears, with null/'') a job's Bill To. Dedicated path, NOT updateJob(...,'all'):
+ * updateJob's series scopes only touch Scheduled jobs, but a bill-to move must also reach
+ * Completed visits that haven't been sent yet.
+ *
+ * scope 'this'   - just this job; throws if a Completed job is locked (see billToChangeBlocker).
+ * scope 'future' - this visit and every later one in its series (template_id, date >= this
+ *                  one): Scheduled jobs + eligible Completed jobs; locked ones are skipped and
+ *                  reported. Also sets job_templates.bill_to_client_id so new visits inherit it.
+ *
+ * A Completed job leaving a per-job invoice is unlinked (the invoice is voided if that empties
+ * it); a Completed job returning to its service client gets its per-job invoice back.
+ *
+ * @returns {Promise<{updated:number, skipped:{id:string, date:string, reason:string}[]}>}
+ */
+export async function setJobBillTo(jobId, billToClientId, scope = 'this') {
+  const businessId = await getCurrentBusinessId();
+  const { data: job, error: jobErr } = await supabase
+    .from('jobs')
+    .select('id, client_id, template_id, scheduled_date, job_status')
+    .eq('id', jobId)
+    .eq('business_id', businessId)
+    .single();
+  if (jobErr) throw jobErr;
+
+  const next = normalizeBillTo(billToClientId, job.client_id);
+  if (next) {
+    const { data: target, error: targetErr } = await supabase
+      .from('clients').select('id').eq('id', next).eq('business_id', businessId).is('deleted_at', null).maybeSingle();
+    if (targetErr) throw targetErr;
+    if (!target) throw new Error('That client could not be found. Pick the Bill to again.');
+  }
+
+  let targets = [job];
+  if (scope === 'future' && job.template_id) {
+    const { data: series, error: seriesErr } = await supabase
+      .from('jobs')
+      .select('id, client_id, template_id, scheduled_date, job_status')
+      .eq('template_id', job.template_id)
+      .eq('business_id', businessId)
+      .gte('scheduled_date', job.scheduled_date)
+      .is('deleted_at', null)
+      .in('job_status', ['Scheduled', 'Completed']);
+    if (seriesErr) throw seriesErr;
+    targets = series ?? [];
+    if (!targets.some(t => t.id === job.id)) targets.push(job);
+  }
+
+  // Eligibility for Completed targets: invoice kind/sent state + credit payments.
+  const completedIds = targets.filter(t => t.job_status === 'Completed').map(t => t.id);
+  const invoiceByJob = new Map();
+  const jobsByInvoice = new Map();
+  const creditJobIds = new Set();
+  if (completedIds.length > 0) {
+    const { data: links, error: linkErr } = await supabase.from('invoice_jobs')
+      .select('job_id, invoice_id').in('job_id', completedIds).eq('business_id', businessId);
+    if (linkErr) throw linkErr;
+    const invoiceIds = [...new Set((links ?? []).map(l => l.invoice_id))];
+    if (invoiceIds.length > 0) {
+      const [{ data: invs, error: invErr }, { data: allLinks, error: allErr }] = await Promise.all([
+        supabase.from('invoices').select('id, kind, status').in('id', invoiceIds).eq('business_id', businessId),
+        supabase.from('invoice_jobs').select('job_id, invoice_id').in('invoice_id', invoiceIds).eq('business_id', businessId),
+      ]);
+      if (invErr) throw invErr;
+      if (allErr) throw allErr;
+      const invMap = new Map((invs ?? []).map(i => [i.id, i]));
+      for (const l of links ?? []) invoiceByJob.set(l.job_id, invMap.get(l.invoice_id) ?? null);
+      const memberIds = [...new Set((allLinks ?? []).map(l => l.job_id))];
+      const { data: members, error: memErr } = await supabase.from('jobs')
+        .select('id, invoice_sent_at, receipt_sent_at').in('id', memberIds).eq('business_id', businessId);
+      if (memErr) throw memErr;
+      const memberMap = new Map((members ?? []).map(m => [m.id, m]));
+      for (const l of allLinks ?? []) {
+        if (!jobsByInvoice.has(l.invoice_id)) jobsByInvoice.set(l.invoice_id, []);
+        jobsByInvoice.get(l.invoice_id).push(memberMap.get(l.job_id));
+      }
+    }
+    const { data: creditPays, error: creditErr } = await supabase.from('payments')
+      .select('job_id').in('job_id', completedIds).eq('business_id', businessId)
+      .eq('payment_method', 'Credit').eq('is_void', false);
+    if (creditErr) throw creditErr;
+    (creditPays ?? []).forEach(p => creditJobIds.add(p.job_id));
+  }
+
+  const eligible = [];
+  const skipped = [];
+  for (const t of targets) {
+    const invoice = invoiceByJob.get(t.id) ?? null;
+    const reason = billToChangeBlocker({
+      job: t,
+      invoice,
+      invoiceJobs: invoice ? jobsByInvoice.get(invoice.id) : [],
+      hasCreditPayment: creditJobIds.has(t.id),
+    });
+    if (reason) {
+      if (scope !== 'future') throw new Error(`Can't change Bill to on this job: ${reason}.`);
+      skipped.push({ id: t.id, date: t.scheduled_date, reason });
+    } else {
+      eligible.push(t);
+    }
+  }
+
+  if (eligible.length > 0) {
+    const { data: updated, error: upErr } = await supabase
+      .from('jobs')
+      .update({ bill_to_client_id: next, updated_at: new Date().toISOString() })
+      .in('id', eligible.map(t => t.id))
+      .eq('business_id', businessId)
+      .select('id');
+    if (upErr) throw upErr;
+    assertWrote(updated, 'setJobBillTo');
+  }
+
+  // Invoice fallout for Completed jobs that moved.
+  for (const t of eligible.filter(e => e.job_status === 'Completed')) {
+    const invoice = invoiceByJob.get(t.id) ?? null;
+    const onLiveInvoice = invoice && invoice.status !== 'Void';
+    if (next) {
+      if (onLiveInvoice) await unlinkJobFromInvoice(t.id);
+    } else if (!onLiveInvoice) {
+      await generateInvoiceForJob(t.id);
+    }
+  }
+
+  if (scope === 'future' && job.template_id) {
+    const { error: tplErr } = await supabase
+      .from('job_templates')
+      .update({ bill_to_client_id: next })
+      .eq('id', job.template_id)
+      .eq('business_id', businessId);
+    if (tplErr) throw tplErr;
+  }
+
+  return { updated: eligible.length, skipped };
 }
 
 // Marks a job's pre-job note (job_notes) done/open — pass an ISO string to
@@ -581,12 +741,13 @@ export async function revertJobToPreCompletion(id) {
 
   const { data: targetJob, error: targetJobErr } = await supabase
     .from('jobs')
-    .select('client_id')
+    .select('client_id, bill_to_client_id')
     .eq('id', id)
     .eq('business_id', businessId)
     .single();
   if (targetJobErr) throw targetJobErr;
-  const clientId = targetJob?.client_id;
+  // Credit this job issued/consumed lives on the billing client's ledger.
+  const clientId = billingClientId(targetJob);
 
   // 1. Void all payments for this job (never hard-delete)
   const { error: voidPayErr } = await supabase
@@ -739,7 +900,7 @@ export async function recordPayment(jobId, amount, method = 'Cash', _paymentStat
   // 1. Get job info (need full fields for computeJobTotal to work correctly on hourly jobs)
   const { data: job, error: getErr } = await supabase
     .from('jobs')
-    .select('client_id, business_id, total_amount, additional_cost, hst_amount, service_id, flat_rate, pricing_type, actual_duration, estimated_hours, additional_costs_json, job_status')
+    .select('client_id, bill_to_client_id, business_id, total_amount, additional_cost, hst_amount, service_id, flat_rate, pricing_type, actual_duration, estimated_hours, additional_costs_json, job_status')
     .eq('id', jobId)
     .eq('business_id', businessId)
     .single();
@@ -761,6 +922,11 @@ export async function recordPayment(jobId, amount, method = 'Cash', _paymentStat
   const financials = computeJobFinancials(liveJob);
   const total = financials.total;
 
+  // The client who owes: the Bill-To company when set, else the service client. Payments,
+  // credit lookup/application and overpay credit all belong to them (never to the service
+  // client of a company-billed job, whose own credit must not be spent or topped up here).
+  const billingId = billingClientId(job);
+
   // 2. Insert into payments if amount > 0
   if (amount > 0) {
     const { data: payData, error: payErr } = await supabase
@@ -768,7 +934,7 @@ export async function recordPayment(jobId, amount, method = 'Cash', _paymentStat
       .insert({
         business_id: businessId,
         job_id: jobId,
-        client_id: job.client_id,
+        client_id: billingId,
         amount: amount,
         payment_method: method,
         payment_date: new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto' }).format(new Date()),
@@ -794,7 +960,7 @@ export async function recordPayment(jobId, amount, method = 'Cash', _paymentStat
   const alreadyRealPaid = (priorPayments ?? []).reduce((s, p) => s + Number(p.amount), 0);
   const alreadyAppliedCredit = (priorPayments ?? []).some(p => p.payment_method === 'Credit');
   if (!alreadyAppliedCredit) {
-    const availableCredit = await getClientCreditBalance(businessId, job.client_id);
+    const availableCredit = await getClientCreditBalance(businessId, billingId);
     const creditToApply = Math.min(availableCredit, Math.max(0, Math.round((total - alreadyRealPaid) * 100) / 100));
     if (creditToApply > 0.009) {
       const { error: creditPayErr } = await supabase
@@ -802,13 +968,13 @@ export async function recordPayment(jobId, amount, method = 'Cash', _paymentStat
         .insert({
           business_id: businessId,
           job_id: jobId,
-          client_id: job.client_id,
+          client_id: billingId,
           amount: creditToApply,
           payment_method: 'Credit',
           payment_date: new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto' }).format(new Date()),
         });
       if (creditPayErr) throw creditPayErr;
-      await applyCredit(businessId, job.client_id, jobId, creditToApply);
+      await applyCredit(businessId, billingId, jobId, creditToApply);
     }
   }
 
@@ -828,7 +994,7 @@ export async function recordPayment(jobId, amount, method = 'Cash', _paymentStat
   if (paid > total + 0.009) {
     const alreadyIssued = await getJobIssuedCredit(businessId, jobId);
     if (!alreadyIssued) {
-      await issueCredit(businessId, job.client_id, jobId, paid - total);
+      await issueCredit(businessId, billingId, jobId, paid - total);
     }
   }
 
@@ -901,13 +1067,15 @@ export async function recordPayment(jobId, amount, method = 'Cash', _paymentStat
  * Fetches completed, unpaid/partial jobs for a client — used by PostJobSheet
  * to offer Sandra the chance to bundle or settle them before the invoice PDF is opened.
  * Excludes the job that was just completed (excludeJobId).
+ * `clientId` is the BILLING client: a service client's personal invoice must not offer
+ * jobs billed to a company, and the company never gets offered the service client's own.
  */
 export async function fetchOutstandingJobsForClient(clientId, excludeJobId) {
   const businessId = await getCurrentBusinessId();
   const { data } = await supabase
     .from('jobs')
     .select('id, scheduled_date, payment_status, flat_rate, subtotal, pricing_type, actual_duration, estimated_hours, additional_cost, additional_costs_json, hst_amount, tax_enabled, services(name)')
-    .eq('client_id', clientId)
+    .or(billedToFilter(clientId))
     .eq('business_id', businessId)
     .eq('job_status', 'Completed')
     .is('deleted_at', null)
@@ -1073,6 +1241,11 @@ function normalizeJobPayload(payload) {
     } else if (parts.length === 3) { // handle "10:00:00"
       clean.scheduled_time = `${parts[0].padStart(2, '0')}:${parts[1].padStart(2, '0')}:${parts[2].padStart(2, '0')}`;
     }
+  }
+
+  // Bill To: '' (picker cleared) or same-as-client is stored as NULL.
+  if ('bill_to_client_id' in clean) {
+    clean.bill_to_client_id = normalizeBillTo(clean.bill_to_client_id, clean.client_id);
   }
 
   // 2. Ensure numbers are numbers

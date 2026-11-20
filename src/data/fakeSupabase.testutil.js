@@ -41,7 +41,8 @@ export function createFakeSupabase(initial = {}) {
       const all = table(t);
       const matches = all.filter(r => q.filters.every(f => f(r)));
       if (q.op === 'insert') {
-        const created = q.rows.map(r => ({ id: `${t}-${++seq}`, ...r }));
+        const defaults = t === 'payments' ? { is_void: false } : {};
+        const created = q.rows.map(r => ({ id: `${t}-${++seq}`, ...defaults, ...r }));
         all.push(...created);
         writes.push({ table: t, op: 'insert', rows: created.map(r => ({ ...r })) });
         return { data: created, error: null };

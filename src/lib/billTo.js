@@ -45,3 +45,27 @@ export const PERIOD_INVOICE_TERMS_DAYS = 15;
 export function periodInvoiceDueDate(invoiceDate) {
   return addDaysToDateStr(invoiceDate, PERIOD_INVOICE_TERMS_DAYS);
 }
+
+/**
+ * Why a job's Bill To can't be changed, or null when it can.
+ *
+ * Scheduled jobs (and cancelled ones, which bill nothing) are always editable. A
+ * Completed job is editable only while it hasn't been sent to anyone: not on a
+ * period invoice, its per-job invoice never emailed (invoice_sent_at and
+ * receipt_sent_at null on every job it carries), and not paid with account credit.
+ * A per-job invoice that merely shows Paid does NOT block (those are often just
+ * "marked Paid to track it" and the move is what fixes them).
+ *
+ * invoice     - the job's linked invoice row ({ kind, status }) or null
+ * invoiceJobs - every job on that invoice (needs invoice_sent_at / receipt_sent_at)
+ */
+export function billToChangeBlocker({ job, invoice = null, invoiceJobs = [], hasCreditPayment = false }) {
+  if (!job || job.job_status !== 'Completed') return null;
+  const live = invoice && invoice.status !== 'Void' ? invoice : null;
+  if (live?.kind === 'period') return 'it is already on a period invoice';
+  if (live && (invoiceJobs ?? []).some(j => j?.invoice_sent_at || j?.receipt_sent_at)) {
+    return 'its invoice was already emailed';
+  }
+  if (hasCreditPayment) return 'it was paid with account credit';
+  return null;
+}

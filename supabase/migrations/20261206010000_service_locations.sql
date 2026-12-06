@@ -5,6 +5,7 @@
 -- exactly today's behaviour.
 --
 -- DOWN (manual rollback):
+--   alter table public.invoices drop column if exists show_service_address;
 --   alter table public.jobs drop column if exists service_location;
 --   alter table public.clients drop column if exists service_locations;
 --
@@ -22,6 +23,11 @@ ALTER TABLE public.clients
 ALTER TABLE public.jobs
   ADD COLUMN IF NOT EXISTS service_location jsonb;
 
--- Verify (expect 2 rows):
+-- Per-invoice switch: print the job's service address on the invoice/receipt (PDF + web).
+-- OFF by default; Sandra flips it on the invoice page before sending.
+ALTER TABLE public.invoices
+  ADD COLUMN IF NOT EXISTS show_service_address boolean NOT NULL DEFAULT false;
+
+-- Verify (expect 3 rows):
 --   select table_name, column_name from information_schema.columns
---   where table_schema='public' and column_name in ('service_locations','service_location');
+--   where table_schema='public' and column_name in ('service_locations','service_location','show_service_address');

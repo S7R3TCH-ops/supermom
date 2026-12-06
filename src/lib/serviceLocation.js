@@ -82,3 +82,29 @@ export function normalizeSavedLocations(list, makeId = () => crypto.randomUUID()
 export function savedLocationLabel(loc) {
   return clean(loc?.label) || serviceLocationAddress(loc) || 'Saved location';
 }
+
+/**
+ * Service-location lines to print on an invoice/receipt (PDF + web, mirrored).
+ * Only when the invoice's per-invoice switch (`show_service_address`, default off) is on.
+ * Distinct addresses across the invoice's jobs, in job order; a job with no service
+ * address of its own prints nothing. Each entry: "Label: address" or just the address.
+ */
+export function invoiceServiceLocations(invoice) {
+  if (!invoice || !invoice.show_service_address) return [];
+  const seen = new Set();
+  const out = [];
+  for (const ij of invoice.invoice_jobs || []) {
+    const loc = ij?.jobs?.service_location;
+    const addr = serviceLocationAddress(loc);
+    if (!addr || seen.has(addr)) continue;
+    seen.add(addr);
+    const label = clean(loc.label);
+    out.push(label ? `${label}: ${addr}` : addr);
+  }
+  return out;
+}
+
+/** True when any job on the invoice has its own service address (decides if the switch is offered). */
+export function invoiceHasServiceAddress(invoice) {
+  return (invoice?.invoice_jobs || []).some(ij => hasServiceAddress(ij?.jobs?.service_location));
+}

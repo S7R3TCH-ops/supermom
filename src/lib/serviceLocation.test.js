@@ -48,3 +48,27 @@ describe('serviceLocation', () => {
     expect(savedLocationLabel({ street: '1 A' })).toBe('1 A');
   });
 });
+
+import { invoiceServiceLocations, invoiceHasServiceAddress } from './serviceLocation';
+describe('invoice service locations', () => {
+  const inv = (on) => ({
+    show_service_address: on,
+    invoice_jobs: [
+      { jobs: { service_location: { label: 'Mom', street: '1 A', city: 'Acton' } } },
+      { jobs: { service_location: { street: '1 A', city: 'Acton' } } },
+      { jobs: { service_location: null } },
+      { jobs: { service_location: { street: '2 B' } } },
+    ],
+  });
+  it('prints nothing unless the switch is on', () => {
+    expect(invoiceServiceLocations(inv(false))).toEqual([]);
+    expect(invoiceServiceLocations({ invoice_jobs: inv(true).invoice_jobs })).toEqual([]);
+  });
+  it('lists distinct addresses, skips jobs without one', () => {
+    expect(invoiceServiceLocations(inv(true))).toEqual(['Mom: 1 A, Acton', '2 B']);
+  });
+  it('offers the switch only when some job has an address', () => {
+    expect(invoiceHasServiceAddress(inv(false))).toBe(true);
+    expect(invoiceHasServiceAddress({ invoice_jobs: [{ jobs: { service_location: { contact_name: 'Jo' } } }] })).toBe(false);
+  });
+});

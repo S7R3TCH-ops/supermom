@@ -769,3 +769,19 @@ export async function fetchInvoicesByClientId(clientId) {
   if (error) throw error;
   return data ?? [];
 }
+
+/**
+ * Per-invoice switch: print the job's service address on this invoice/receipt (default off).
+ * Plain business-scoped RLS write on the invoice row; PDF, web page and emailed PDF all read it.
+ */
+export async function setInvoiceShowServiceAddress(invoiceId, show) {
+  const businessId = await getCurrentBusinessId();
+  const { data, error } = await supabase
+    .from('invoices')
+    .update({ show_service_address: !!show })
+    .eq('id', invoiceId)
+    .eq('business_id', businessId)
+    .select('id');
+  if (error) throw error;
+  if (!data || data.length === 0) throw new Error('Could not change that - no invoice updated');
+}

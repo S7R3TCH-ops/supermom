@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { formatPhone } from '../lib/phone';
-import { fetchInvoiceById, settleInvoiceOutstanding, voidInvoiceSettlement, addJobsToInvoice, LAST_ROUND_WINDOW_MS } from '../data/invoicesRepo';
+import { fetchInvoiceById, setInvoiceShowServiceAddress, settleInvoiceOutstanding, voidInvoiceSettlement, addJobsToInvoice, LAST_ROUND_WINDOW_MS } from '../data/invoicesRepo';
 import { computeJobFinancials } from '../lib/financialMath';
 import { getJobPaymentBadge, describeJobCalc } from '../lib/invoiceBalances';
 import { allocatePayment, parsePaymentAmount } from '../lib/paymentWaterfall';
@@ -13,6 +13,7 @@ import { notifyDataChanged } from '../data/useData';
 import { logClientError } from '../lib/errorTracking';
 import { resolveEmailFailureOutcome, latestSentStamps } from '../lib/invoiceEmailOutcome';
 import { isStandalonePwa, fetchPdfFile, canShareFile, shareFile } from '../lib/pdfShare';
+import { invoiceServiceLocations, invoiceHasServiceAddress } from '../lib/serviceLocation';
 import { isPeriodInvoice, buildPeriodLine, invoiceIssuedTo, invoiceFileLabel, monthLabel } from '../lib/periodInvoice';
 
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -66,6 +67,8 @@ export default function InvoiceView() {
   const settlingRef = useRef(false);
   const addingRef   = useRef(false);
   const emailTimerRef = useRef(null);
+  const [svcBusy, setSvcBusy] = useState(false);
+  const [svcErr, setSvcErr] = useState('');
   const [pdfBusy, setPdfBusy] = useState(false);     // standalone PWA only: fetching the PDF
   const [pdfFile, setPdfFile] = useState(null);      // fetched File waiting for a fresh tap to share
   const [pdfError, setPdfError] = useState(false);
@@ -147,6 +150,7 @@ export default function InvoiceView() {
     .sort((a, b) => new Date(a.scheduled_date) - new Date(b.scheduled_date));
   const jobByIdMap     = Object.fromEntries(allInvoiceJobs.map(j => [j.id, j]));
   const isReceipt      = !!invoice.isPaidInFull;
+  const serviceLocs    = invoiceServiceLocations(invoice);
   // Company period invoice: ONE combined line (service + month, dates of service underneath).
   // Mirrors api/_lib/invoicePdf.ts - keep both in sync.
   const period         = isPeriodInvoice(invoice) ? buildPeriodLine({ periodStart: invoice.period_start, jobs: allInvoiceJobs, business: biz }) : null;
@@ -280,6 +284,21 @@ export default function InvoiceView() {
       setTimeout(() => setSettleState('idle'), 4000);
     } finally {
       settlingRef.current = false;
+    }
+  }
+
+  // Per-invoice switch: whether the service address prints on the invoice/receipt (default off).
+  // It lives on the invoice row, so the page, the PDF download and the emailed PDF all follow it.
+  async function handleToggleServiceAddress(next) {
+    setSvcBusy(true); setSvcErr('');
+    try {
+      await setInvoiceShowServiceAddress(id, next);
+      await reload({ keepSelections: true });
+    } catch (e) {
+      console.error('Service address toggle error:', e);
+      setSvcErr(e.message || 'Could not change that');
+    } finally {
+      setSvcBusy(false);
     }
   }
 
@@ -489,6 +508,18 @@ export default function InvoiceView() {
               ✓ Receipt sent {new Date(receiptSentAt).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' })}
             </div>
           )}
+          {isOwner && invoiceHasServiceAddress(invoice) && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink-muted)', fontWeight: 600, cursor: 'pointer', marginTop: 2 }}>
+              <input
+                type="checkbox"
+                checked={!!invoice.show_service_address}
+                disabled={svcBusy}
+                onChange={e => handleToggleServiceAddress(e.target.checked)}
+              />
+              Show service address on this {docLabel.toLowerCase()}
+            </label>
+          )}
+          {svcErr && <div style={{ fontSize: 11, color: '#B91C1C' }}>{svcErr}</div>}
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <button
@@ -788,6 +819,14 @@ export default function InvoiceView() {
             </div>
           </div>
         </div>
+
+        {/* Service location (only when switched on for this invoice) - mirrors api/_lib/invoicePdf.ts */}
+        {serviceLocs.length > 0 && (
+          <div style={{ marginBottom: 14 }}>
+            <div style={LABEL}>Service location</div>
+            {serviceLocs.map((line, i) => <div key={i} style={{ color: '#555' }}>{line}</div>)}
+          </div>
+        )}
 
         {/* Line items — scrollable on mobile */}
         <div className="table-wrap">

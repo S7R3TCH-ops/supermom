@@ -14,7 +14,7 @@ import { routeNeedsUpdate, groupUpcomingByDay } from '../lib/routeChain';
 import { getBriefingMessage } from '../lib/briefingMessages';
 import { updateJob, setJobNoteResolved, patchJobAiContext } from '../data/jobsRepo';
 import { notifyDataChangedNow } from '../data/events';
-import { isNoteOpen, isNoteDone } from '../lib/noteState';
+import { isNoteOpen, isNoteDone, isNoteOpenAnyAge } from '../lib/noteState';
 import { triggerHaptic } from '../lib/haptics';
 import NoteCallout from '../components/ui/NoteCallout';
 import { useToast } from '../context/ToastContext';
@@ -594,7 +594,7 @@ export default function Home() {
   // debounce window.
   const handleToggleNoteDone = async (job) => {
     try {
-      const wasOpen = isNoteOpen(job.raw);
+      const wasOpen = isNoteOpenAnyAge(job.raw);
       await setJobNoteResolved(job.id, wasOpen ? new Date().toISOString() : null);
       notifyDataChangedNow();
       triggerHaptic('success');

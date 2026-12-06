@@ -147,7 +147,11 @@ PWA manifest lives in `vite.config.js` (VitePWA plugin); icons have `#FC4693` pi
 ---
 
 
-## Current version: 0.13.124 - Dec 6, 2026 (NoteCallout pill reads NOTE, no checkbox)
+## Current version: 0.13.125 - Dec 6, 2026 (NOTE pill stays on job cards until cleared)
+
+**v0.13.125** (branch `claude/release-2026-12-06`, NOT pushed; awaiting review): Joel's request: the NOTE pill (`jobs.job_notes`) shows on every job card, scheduled or wrapped, until the note is cleared (text removed, or Done ticked = `notes_resolved_at`). Rule in `src/lib/noteState.js`: Scheduled = open, no date cutoff; Completed = open only while `scheduled_date` is within `NOTE_CARD_RECENT_DAYS` (30, one constant; prod had 26 old wrapped jobs with never-cleared notes, 1 within 30 days); Cancelled never. `JobCard` keeps the completion note and adds the open pre-job pill on Completed cards. `JobDetailSheet` (and Home's Done tap) use `isNoteOpenAnyAge`/`isNoteDoneAnyAge` (no cutoff), so Done/Undo works on Completed jobs of any age. `PostJobSheet`'s wrap-up gate is still Scheduled-only (explicit check). No schema change, no migration. Full: `docs/changelog/v0.13.125.md`.
+
+### Previous: 0.13.124 - Dec 6, 2026 (NoteCallout pill reads NOTE, no checkbox)
 
 **v0.13.124** (branch `claude/release-2026-12-06`, NOT pushed; awaiting review; cherry-picked from `claude/todo-to-note` `14ec37a`, which was versioned v0.13.122 there and renumbered to avoid the Bill-To collision): Sandra request `c1ee975b`. The open-note pill in `src/components/ui/NoteCallout.jsx` (both compact and full variants) now reads `NOTE` instead of `☐ To do`; the checkbox is dropped because a note is not a checkbox. Stale "TO DO pill" comment in `src/lib/noteState.js` fixed. Styling and behavior unchanged. Full: `docs/changelog/v0.13.124.md`.
 

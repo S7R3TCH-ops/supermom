@@ -29,17 +29,18 @@ export default function JobCard({
     : T.status.scheduled;
   const statusLabel = label || (wrapUp ? 'WRAP UP' : isPartial ? 'PARTIAL' : isUnpaid ? 'UNPAID' : isPaid ? 'PAID ✓' : billedAway ? `BILLED TO ${String(j.billing_client_name || 'COMPANY').toUpperCase()}` : 'SCHEDULED');
 
-  // Once a job is Completed, its pre-job note (job_notes) is stale — swap to the
-  // post-job note (completion_notes) so a card never shows both or the wrong one.
-  // Highlighted note disappears entirely once paid in full (Joel's call, 2026-09-15) —
-  // full detail (both notes) is still always in JobDetailSheet.
+  // Post-job note (completion_notes) on a Completed card; hidden once paid in full
+  // (Joel's call, 2026-09-15) — full detail (both notes) is still always in JobDetailSheet.
+  // A not-yet-completed card shows the pre-job note (job_notes) here instead.
   const noteText = isCompleted ? (isPaid ? null : j.completion_notes) : j.notes;
-  // job-note visibility v2: open/done state only applies to the pre-job note
-  // on a not-yet-completed job — noteState.js's helpers read the raw jobs-row
-  // shape (job.raw), status-gated on job_status === 'Scheduled' (design doc
-  // §3.1). NoteCallout hides itself entirely for compact+'done' (handled
-  // notes drop off cards — full detail stays in the sheet).
-  const noteStatus = !isCompleted ? (isNoteOpen(j.raw) ? 'open' : isNoteDone(j.raw) ? 'done' : null) : null;
+  // job-note visibility v3: the pre-job note's open/done state comes from noteState.js
+  // (reads the raw jobs-row shape, job.raw). NoteCallout hides itself entirely for
+  // compact+'done' (handled notes drop off cards — full detail stays in the sheet).
+  const noteStatus = isNoteOpen(j.raw) ? 'open' : isNoteDone(j.raw) ? 'done' : null;
+  // A Completed card also keeps its open pre-job NOTE pill (Joel 2026-12-06: notes stay
+  // on wrapped cards until cleared; recent ones only, see noteState.js). It sits
+  // alongside the completion note rather than replacing it.
+  const preJobPill = isCompleted && noteStatus === 'open' ? j.notes : null;
 
   const timeRange = j.start && j.end ? fmtTimeRange(j.start, j.end) : '—';
   const dateLabel = j.start ? dateBrief(j.start) + (staleness ? ` · ${staleness}` : '') : '';
@@ -150,8 +151,11 @@ export default function JobCard({
       )}
 
       {/* Notes */}
+      {preJobPill && (
+        <NoteCallout T={T} text={preJobPill} compact onDark={isOwing} status="open" />
+      )}
       {noteText && (
-        <NoteCallout T={T} text={noteText} compact onDark={isOwing} status={noteStatus} />
+        <NoteCallout T={T} text={noteText} compact onDark={isOwing} status={isCompleted ? null : noteStatus} />
       )}
     </div>
   );

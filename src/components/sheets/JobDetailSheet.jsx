@@ -7,7 +7,7 @@ import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { useBackClose } from '../../hooks/useBackClose';
 import { useKeyboardFocus } from '../../hooks/useKeyboardFocus';
 import { fetchJobById, updateJob, setJobBillTo, softDeleteJob, cancelJob, hardDeleteJob, revertJobToPreCompletion, setJobNoteResolved, fetchClientUnpaidBalance } from '../../data/jobsRepo';
-import { isNoteOpen, isNoteDone } from '../../lib/noteState';
+import { isNoteOpenAnyAge, isNoteDoneAnyAge } from '../../lib/noteState';
 import { markJobWorkerPaid } from '../../data/jobWorkersRepo';
 import { getJobIssuedCredit, reclassifyToTip, moveCreditBackFromJob } from '../../data/creditsRepo';
 import { recalcInvoiceTotal } from '../../data/invoicesRepo';
@@ -310,12 +310,13 @@ export default function JobDetailSheet({ jobId, onClose }) {
     } catch (e) { setMutErr(e.message || String(e)); setBusy(false); }
   }
 
-  // Done/Undo on the pre-job note — deliberately NOT via updateJob (no GCal
+  // Done/Undo on the pre-job note (Scheduled or Completed, any age — the sheet
+  // has no 30-day card cutoff) — deliberately NOT via updateJob (no GCal
   // sync, no series fan-out). Optimistic local update first, matching the
   // design doc's §3.3 handler spec.
   async function handleToggleNoteDone() {
     if (!job) return;
-    const wasOpen = isNoteOpen(job);
+    const wasOpen = isNoteOpenAnyAge(job);
     const resolvedAt = wasOpen ? new Date().toISOString() : null;
     try {
       await setJobNoteResolved(job.id, resolvedAt);
@@ -684,7 +685,7 @@ function ReadMode({
         {job.job_notes && (
           <NoteCallout
             T={T} mode={mode} label="Pre-job Notes" text={job.job_notes}
-            status={isNoteOpen(job) ? 'open' : isNoteDone(job) ? 'done' : null}
+            status={isNoteOpenAnyAge(job) ? 'open' : isNoteDoneAnyAge(job) ? 'done' : null}
             onToggleDone={onToggleNoteDone}
           />
         )}

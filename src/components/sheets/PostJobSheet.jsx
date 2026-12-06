@@ -408,11 +408,12 @@ export default function PostJobSheet({ jobId, onClose }) {
   }
 
   // Exactly: job.job_status === 'Scheduled' && job.job_notes?.trim() &&
-  // !job.notes_resolved_at (design doc §3.4) — isNoteOpen() is the same
-  // check. Never shows on a partial→final re-entry or isPaidRecord since
+  // !job.notes_resolved_at (design doc §3.4). isNoteOpen() now also covers
+  // recent Completed jobs (job-card pill), so the Scheduled check stays
+  // explicit here. Never shows on a partial→final re-entry or isPaidRecord since
   // the job is already Completed by then, nor once the note's been marked
   // Done from the sheet or a Home hero card.
-  const showNoteGate = isNoteOpen(job);
+  const showNoteGate = job?.job_status === 'Scheduled' && isNoteOpen(job);
   const isNudge = phase === 'nudge';
   const isBundle = phase === 'bundle';
   const isChecking = phase === 'checking';

@@ -147,7 +147,11 @@ PWA manifest lives in `vite.config.js` (VitePWA plugin); icons have `#FC4693` pi
 ---
 
 
-## Current version: 0.13.123 - Dec 6, 2026 (Wrap-up Phase 1: unwrapped past jobs show "Needs wrap-up", not "Next")
+## Current version: 0.13.124 - Dec 6, 2026 (NoteCallout pill reads NOTE, no checkbox)
+
+**v0.13.124** (branch `claude/release-2026-12-06`, NOT pushed; awaiting review; cherry-picked from `claude/todo-to-note` `14ec37a`, which was versioned v0.13.122 there and renumbered to avoid the Bill-To collision): Sandra request `c1ee975b`. The open-note pill in `src/components/ui/NoteCallout.jsx` (both compact and full variants) now reads `NOTE` instead of `☐ To do`; the checkbox is dropped because a note is not a checkbox. Stale "TO DO pill" comment in `src/lib/noteState.js` fixed. Styling and behavior unchanged. Full: `docs/changelog/v0.13.124.md`.
+
+### Previous: 0.13.123 - Dec 6, 2026 (Wrap-up Phase 1: unwrapped past jobs show "Needs wrap-up", not "Next")
 
 **v0.13.123** (**branch `claude/release-2026-12-06`, NOT pushed**; merged from `claude/wrapup-needs-wrap-up`, built 2026-11-16): a job still `Scheduled` after its time has passed is no longer the client's "Next"; it shows as "Needs wrap-up" (Clients list, client profile, Calendar agenda). Helper `src/lib/wrapUp.ts` (`isWrapUpDue`, Toronto time, `now` injectable); Sandra request `9bc0471f` (Kelly). `toDisplayClient` signature is now `(row, jobs, paymentsByJobId, clientNames, now)`; `needsWrapUp` items carry the Bill-To `billedTo`/`serviceFor` labels like upcoming. Phase 2 (end-of-day nudge) not built. Full: `docs/changelog/v0.13.123.md`.
 

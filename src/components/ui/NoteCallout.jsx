@@ -8,7 +8,7 @@
 // control — omit it to render the callout with no interactive control (e.g.
 // JobCard's compact notes, which are deliberately non-interactive).
 //
-// The TO DO pill always uses T.pink (theme-aware — light/dark mode still
+// The NOTE pill always uses T.pink (theme-aware — light/dark mode still
 // change it) and never the host card's own accent color (e.g. the Next-up
 // hero's DEEP_ROSE) — "one state color everywhere" per design doc §3.2.
 
@@ -44,7 +44,7 @@ export default function NoteCallout({ T, mode, label, text, compact = false, onD
               letterSpacing: '0.4px', textTransform: 'uppercase',
               background: T.pink, color: '#fff',
               padding: '1px 5px', borderRadius: 4, lineHeight: 1.5,
-            }}>☐ To do</span>
+            }}>NOTE</span>
           ) : (
             <span style={{ fontSize: 10, color: onDark ? '#fff' : T.pink, flexShrink: 0, lineHeight: 1.4 }}>✦</span>
           )}
@@ -80,7 +80,7 @@ export default function NoteCallout({ T, mode, label, text, compact = false, onD
             fontFamily: T.font, fontSize: 9.5, fontWeight: 700, letterSpacing: '0.4px',
             textTransform: 'uppercase', background: T.pink, color: '#fff',
             padding: '3px 9px', borderRadius: 5,
-          }}>☐ To do</span>
+          }}>NOTE</span>
           {onToggleDone && (
             <button
               type="button"

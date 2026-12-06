@@ -6,7 +6,7 @@
 // normalizing here (design doc §3.1).
 //
 // Status-gated on job_status === 'Scheduled' so Completed/Cancelled jobs never
-// render a TO DO pill regardless of notes_resolved_at — this is what keeps the
+// render a NOTE pill regardless of notes_resolved_at — this is what keeps the
 // migration a bare nullable ADD COLUMN with no backfill.
 
 export function isNoteOpen(job) {

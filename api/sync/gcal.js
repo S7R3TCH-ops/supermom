@@ -1,6 +1,7 @@
 import { google } from 'googleapis';
 import { createClient } from '@supabase/supabase-js';
 import { formatPhone } from '../_lib/phone.js';
+import { serviceLocationAddress, serviceContactLine, hasServiceAddress } from '../../src/lib/serviceLocation.js';
 
 const supabase = createClient(
   process.env.VITE_SUPABASE_URL,
@@ -110,6 +111,10 @@ export default async function handler(req, res) {
     if (clientName)       descLines.push(`Client: ${clientName}`);
     if (job.clients.phone) descLines.push(`Phone: ${formatPhone(job.clients.phone)}`);
     if (job.clients.email) descLines.push(`Email: ${job.clients.email}`);
+    const svcLoc = job.service_location || null;
+    if (hasServiceAddress(svcLoc) && svcLoc.label) descLines.push(`Service location: ${svcLoc.label}`);
+    const onSite = serviceContactLine(svcLoc ? { contact_name: svcLoc.contact_name, contact_phone: svcLoc.contact_phone && formatPhone(svcLoc.contact_phone) } : null);
+    if (onSite) descLines.push(`On-site contact: ${onSite}`);
     if (job.job_notes)    descLines.push('', job.job_notes);
     descLines.push('', 'Synced from Supermom for Hire');
     const description = descLines.join('\n');
@@ -124,7 +129,8 @@ export default async function handler(req, res) {
 
     const event = {
       summary,
-      location: (() => { const { street, city, province, postal_code } = job.clients; return [street, city, province, postal_code].filter(Boolean).join(', ') || null; })(),
+      // The job's service location wins over the client's own address.
+      location: serviceLocationAddress(job.service_location) || (() => { const { street, city, province, postal_code } = job.clients; return [street, city, province, postal_code].filter(Boolean).join(', ') || null; })(),
       description,
       colorId: '4', // Flamingo
       status: 'confirmed', // also revives a previously deleted (cancelled) event

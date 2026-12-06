@@ -13,6 +13,9 @@ import { getJobIssuedCredit, reclassifyToTip, moveCreditBackFromJob } from '../.
 import { recalcInvoiceTotal } from '../../data/invoicesRepo';
 import { openInvoice } from '../../lib/openInvoice';
 import { isBilledElsewhere } from '../../lib/billTo';
+import ServiceLocationPicker from '../ui/ServiceLocationPicker';
+import { normalizeServiceLocation, serviceLocationAddress, serviceContactLine } from '../../lib/serviceLocation';
+import { phoneDigits } from '../../lib/phone';
 import BillToPicker from '../ui/BillToPicker';
 import { fetchCompanyClients } from '../../data/clientsRepo';
 import { deriveJobStage, getPolicyMessage, validateJobDraft, buildFinancialPatch, isHoursLocked, resolveBillableHours } from '../../lib/jobDraftPolicy';
@@ -366,6 +369,12 @@ export default function JobDetailSheet({ jobId, onClose }) {
         delete nextAiContext.drive_to;
         delete nextAiContext.drive_to_live;
       }
+      // A moved service address invalidates the cached drive time to it.
+      const newSvc = normalizeServiceLocation(form.service_location);
+      if (serviceLocationAddress(newSvc) !== serviceLocationAddress(job.service_location)) {
+        delete nextAiContext.drive_to;
+        delete nextAiContext.drive_to_live;
+      }
 
       await updateJob(job.id, {
         scheduled_date:  form.scheduled_date,
@@ -373,6 +382,7 @@ export default function JobDetailSheet({ jobId, onClose }) {
         service_name:    form.service_name,
         service_id:      form.service_id,
         job_notes:       form.job_notes || null,
+        service_location: newSvc,
         ...(noteTextChanged && job.notes_resolved_at ? { notes_resolved_at: null } : {}),
         worker_id:       form.worker_id || null,
         worker_pay:      form.worker_id && form.worker_pay !== '' ? Number(form.worker_pay) : null,
@@ -434,6 +444,7 @@ export default function JobDetailSheet({ jobId, onClose }) {
       payment_method:  job.ai_context?.payment_method || 'Cash',
       recurrence:      job.ai_context?.recurrence_rule || null,
       job_notes:       job.job_notes || '',
+      service_location: job.service_location || null,
       additional_costs_json: job.additional_costs_json || [],
       worker_id:       job.worker_id || null,
       worker_pay:      job.worker_pay != null ? String(job.worker_pay) : '',
@@ -704,6 +715,16 @@ function ReadMode({
           <Row T={T} label="Date" value={fmtDate(job.scheduled_date)} />
           <Row T={T} label="Time" value={timeRange} />
           {isBilledElsewhere(job) && <Row T={T} label="Billed to" value={job.billing_client_name || 'Company'} />}
+          {serviceLocationAddress(job.service_location) && (
+            <Row T={T} label="Service address" value={<span style={{ textAlign: 'right' }}>{job.service_location.label ? <strong>{job.service_location.label}<br /></strong> : null}{serviceLocationAddress(job.service_location)}</span>} />
+          )}
+          {serviceContactLine(job.service_location) && (
+            <Row T={T} label="On-site contact" value={
+              phoneDigits(job.service_location.contact_phone)
+                ? <>{job.service_location.contact_name ? `${job.service_location.contact_name} · ` : ''}<a href={`tel:${phoneDigits(job.service_location.contact_phone)}`} style={{ color: T.pink }}>{job.service_location.contact_phone}</a></>
+                : serviceContactLine(job.service_location)
+            } />
+          )}
           <Row T={T} label="Pricing" value={job.pricing_type || '—'} last={!job.worker_name && !job.distance_to_km && !job.distance_home_km} />
           {(job.distance_to_km != null || job.distance_home_km != null) && (
             <Row
@@ -1202,6 +1223,15 @@ function EditMode({ job, stage, form, setForm, services, workers, business, T, m
             >+ Add cost</button>
           </div>
         </Field>
+
+        <SectionDivider label="Where & who on site" T={T} />
+        <ServiceLocationPicker
+          T={T}
+          clientId={job.client_id}
+          value={form.service_location}
+          onChange={v => set('service_location', v)}
+          label={null}
+        />
 
         <SectionDivider label="Details" T={T} />
         <Field T={T} label="Recurrence">

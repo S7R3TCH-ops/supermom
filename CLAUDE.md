@@ -147,7 +147,11 @@ PWA manifest lives in `vite.config.js` (VitePWA plugin); icons have `#FC4693` pi
 ---
 
 
-## Current version: 0.13.122 - Nov 20, 2026 (Bill-To company + manual period invoice, NOT pushed)
+## Current version: 0.13.123 - Dec 6, 2026 (Wrap-up Phase 1: unwrapped past jobs show "Needs wrap-up", not "Next")
+
+**v0.13.123** (**branch `claude/release-2026-12-06`, NOT pushed**; merged from `claude/wrapup-needs-wrap-up`, built 2026-11-16): a job still `Scheduled` after its time has passed is no longer the client's "Next"; it shows as "Needs wrap-up" (Clients list, client profile, Calendar agenda). Helper `src/lib/wrapUp.ts` (`isWrapUpDue`, Toronto time, `now` injectable); Sandra request `9bc0471f` (Kelly). `toDisplayClient` signature is now `(row, jobs, paymentsByJobId, clientNames, now)`; `needsWrapUp` items carry the Bill-To `billedTo`/`serviceFor` labels like upcoming. Phase 2 (end-of-day nudge) not built. Full: `docs/changelog/v0.13.123.md`.
+
+### Previous: 0.13.122 - Nov 20, 2026 (Bill-To company + manual period invoice, NOT pushed)
 
 **v0.13.122** (**branch `claude/bill-to-company`, NOT pushed, migration `supabase/migrations/20261120010000_bill_to_company.sql` NOT run - run it in the Supabase SQL Editor BEFORE pushing, the app's jobs/clients selects read the new columns**): a company is its own client (`clients.company_name`), a job can have an optional **Bill to** (`jobs.bill_to_client_id`, billing client = `bill_to ?? client_id`, helper `src/lib/billTo.js`), and the company's profile has **Create invoice for a month** (Draft `kind='period'` invoice, one combined line, Net 15, per-job HST). The company owns the balance and credit; `generateInvoiceForJob` no longer overwrites a multi-job invoice. Clients with no Bill to are unchanged. Phase 2 (auto-send, retainer) not built. Design: second-brain `bill-to-design-2026-11-20.md`. Full: `docs/changelog/v0.13.122.md`.
 
@@ -209,6 +213,7 @@ Model tiering and Opus use: see the global ~/.claude/CLAUDE.md 'Model usage' sec
 ### ✅ Recent Changes
 
 Dated log: `docs/changelog/open-items-done-2026-10.md`.
+- **2026-11-16, branch `claude/wrapup-needs-wrap-up` (NOT pushed, not phone-checked):** a job still `Scheduled` after its time has passed is no longer the client's "Next"; it shows as "Needs wrap-up" (Clients list, client profile, Calendar agenda). Helper `src/lib/wrapUp.ts` (`isWrapUpDue`, Toronto time, `now` injectable); Sandra request `9bc0471f` (Kelly). Phase 2 (end-of-day nudge) not built.
 - **2026-11-12, LIVE on origin/main `34aa544` (pushed 2026-11-12, not phone-checked):** completing something in a sheet (book/save/pay/add/delete, Tell Joel send) scrolls the page underneath to the top via `scrollMainToTop()` in `src/lib/scrollTop.js`; plain sheet dismiss keeps list position. Route changes already did this via `ScrollToTop.jsx`. Not covered: service/worker catalog and referral partner sheets. No version bump. Branch `claude/scroll-top-on-complete` is merged (fast-forward) and can be deleted.
 - **2026-10-19, live:** daily briefing email paused (see Daily briefing email). Unverified: no email 10-20 11:00 UTC; `OnboardingWalkthrough.jsx` step 3 still promises it. Full: `docs/changelog/open-items-done-2026-10.md`.
 - **Open QA, Statler voice (from the 2026-10-05 entry):** no result yet for `supermom_get_job` read-aloud, `supermom_text_me_contact` (bridge `.env` needs `TWILIO_FROM_NUMBER`), delete refusal. Leftover test data to delete by hand: Oscar Grouch 10-07 12:00 Assist job in the Clocked.IN AI business. v0.13.115 voice booking and v0.13.108 voice edit passed in prod.

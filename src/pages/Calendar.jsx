@@ -8,6 +8,7 @@ import WeekStrip from '../components/ui/WeekStrip';
 import { getNavigationUrl } from '../lib/maps';
 import { useDaySwipeGesture } from '../hooks/useDaySwipeGesture';
 import { fmtMoney } from '../lib/money';
+import { isWrapUpDue } from '../lib/wrapUp';
 
 // Real "now" — was previously a hard-coded prototype anchor.
 const NOW = () => new Date();
@@ -556,6 +557,8 @@ function AgendaView({ T, mode, privacyOn, allJobs, nextUpcoming, onJobPress, day
               const conflict = conflicts.find(c => c.a.id === j.id || c.b.id === j.id);
               const isNext = nextUpcoming && j.id === nextUpcoming.id;
               const isNow = j.status === 'Scheduled' && j.start <= NOW() && NOW() < j.end;
+              // Still Scheduled but past-dated (never marked Completed): flag it instead of the plain "Scheduled" pill.
+              const needsWrapUp = isWrapUpDue(j, NOW());
               return (
                 <AgendaCard
                   key={j.id}
@@ -563,6 +566,7 @@ function AgendaView({ T, mode, privacyOn, allJobs, nextUpcoming, onJobPress, day
                   job={j}
                   isNext={isNext}
                   isNow={isNow}
+                  needsWrapUp={needsWrapUp}
                   conflict={conflict}
                   onPress={onJobPress}
                 />
@@ -576,7 +580,7 @@ function AgendaView({ T, mode, privacyOn, allJobs, nextUpcoming, onJobPress, day
   );
 }
 
-const AgendaCard = memo(function AgendaCard({ T, mode, privacyOn, job, isNext, isNow, conflict, onPress }) {
+const AgendaCard = memo(function AgendaCard({ T, mode, privacyOn, job, isNext, isNow, needsWrapUp, conflict, onPress }) {
   const paid = job.paid;
   const isPartial = job.isPartial;
   const isUnpaidCompleted = job.isUnpaidCompleted;
@@ -591,6 +595,7 @@ const AgendaCard = memo(function AgendaCard({ T, mode, privacyOn, job, isNext, i
     : billedAway ? 'scheduled'
     : isPartial ? 'partial'
     : isUnpaidCompleted ? 'unpaid'
+    : needsWrapUp ? 'attention'
     : paid ? 'paid'
     : 'scheduled';
   const S = statusKey ? T.status[statusKey] : null;
@@ -622,7 +627,8 @@ const AgendaCard = memo(function AgendaCard({ T, mode, privacyOn, job, isNext, i
     badges.push({ text: 'Next up', bg: DEEP_ROSE, fg: 'white' });
   }
   if (!isCancelled) {
-    if (paid)   badges.push({ text: 'Paid ✓', bg: T.status.paid.pill, fg: T.status.paid.text });
+    if (needsWrapUp) badges.push({ text: 'Needs wrap-up', bg: T.status.attention.pill, fg: T.status.attention.text });
+    else if (paid)   badges.push({ text: 'Paid ✓', bg: T.status.paid.pill, fg: T.status.paid.text });
     else if (isPartial) badges.push({ text: 'Partial', bg: T.status.partial.pill, fg: T.status.partial.text });
     else if (billedAway) badges.push({ text: `Billed to ${job.billing_client_name || 'company'}`, bg: T.status.scheduled.pill, fg: T.status.scheduled.text });
     else if (isUnpaidCompleted) badges.push({ text: 'Unpaid', bg: T.status.unpaid.pill, fg: T.status.unpaid.text });

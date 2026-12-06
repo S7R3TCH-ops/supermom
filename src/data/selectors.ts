@@ -7,6 +7,7 @@ import { computeJobTotal, JobInput } from '../lib/financialMath';
 import { fmtMoney } from '../lib/money';
 import { billingClientId, isBilledElsewhere } from '../lib/billTo.js';
 import { streetLine } from '../lib/address.js';
+import { isWrapUpDue } from '../lib/wrapUp';
 
 const PALETTE = [
   '#FC4693', '#8B5CF6', '#06B6D4', '#F59E0B', '#22C55E', '#EC4899',
@@ -118,6 +119,8 @@ export interface DisplayClient {
   service: string;
   last: string;
   next: string;
+  // Scheduled jobs whose time has passed but were never marked Completed (oldest first).
+  needsWrapUp: UpcomingJobItem[];
   amt: string;
   owed: boolean;
   isCompany: boolean;
@@ -219,6 +222,20 @@ function clientColor(row: ClientRow): string {
   return PALETTE[hashStr(row.id ?? clientDisplayName(row)) % PALETTE.length];
 }
 
+function toUpcomingItem(j: JobInput & Record<string, unknown>): UpcomingJobItem {
+  const startStr = fmtTime(j?.scheduled_at as string);
+  const endStr = fmtEndTime(j?.scheduled_at as string, j?.estimated_hours as number);
+  return {
+    id: j?.id as string,
+    date: fmtShortDate(j?.scheduled_at as string),
+    service: j?.service_name as string,
+    time: endStr ? `${startStr} – ${endStr}` : startStr,
+    amt: fmtMoney(computeJobTotal(j)),
+    job_status: (j?.job_status as string) || 'Scheduled',
+    payment_status: (j?.payment_status as string) || '',
+  };
+}
+
 // Combine a client row + their job rows into the display object the UI consumes.
 // `jobs` should be all jobs for this client (already decorated by jobsRepo).
 // `paymentsByJobId` maps jobId → total amount paid (for Partial balance calculation).
@@ -230,7 +247,8 @@ export function toDisplayClient(
   row: ClientRow,
   jobs: JobInput[] = [],
   paymentsByJobId: PaymentsByJobId = {},
-  clientNames: Record<string, string> = {}
+  clientNames: Record<string, string> = {},
+  now: Date = new Date()
 ): DisplayClient | null {
   if (!row) return null;
   const ai = row.ai_context || {};
@@ -245,7 +263,12 @@ export function toDisplayClient(
 
   const jobsAny = sorted as (JobInput & Record<string, unknown>)[];
   const past = jobsAny.filter(j => j?.job_status === 'Completed');
-  const future = jobsAny.filter(j => j?.job_status === 'Scheduled');
+  // A Scheduled job whose time has passed is "needs wrap-up", not upcoming: it must
+  // never be the client's "Next". `sorted` is newest-first, so with only genuinely
+  // future jobs left in `future`, its last element is the soonest one.
+  const scheduled = jobsAny.filter(j => j?.job_status === 'Scheduled');
+  const future = scheduled.filter(j => !isWrapUpDue(j, now));
+  const wrapUp = scheduled.filter(j => isWrapUpDue(j, now)).reverse(); // oldest first
 
   const lastJob = past[0];
   const nextJob = future[future.length - 1];
@@ -263,6 +286,12 @@ export function toDisplayClient(
     billedAway(j) ? (clientNames[billingClientId(j) as string] ?? 'another client') : null;
   const serviceForName = (j: JobInput & Record<string, unknown>): string | null =>
     j.client_id && j.client_id !== row.id ? (clientNames[j.client_id as string] ?? 'another client') : null;
+  // Upcoming and needs-wrap-up rows carry the same Bill-To labels as history.
+  const toUpcomingLabelled = (j: JobInput & Record<string, unknown>): UpcomingJobItem => ({
+    ...toUpcomingItem(j),
+    billedTo: billedToName(j),
+    serviceFor: serviceForName(j),
+  });
   const unpaidJobs = billedJobs.filter(j =>
     j?.job_status === 'Completed' &&
     (j?.payment_status == null || j?.payment_status === '' || j?.payment_status === 'Partial')
@@ -272,7 +301,7 @@ export function toDisplayClient(
     const alreadyPaid = paymentsByJobId[j.id as string] || 0;
     return sum + Math.max(0, total - alreadyPaid);
   }, 0);
-  const lastService = (lastJob?.service_name || nextJob?.service_name || '—') as string;
+  const lastService = (lastJob?.service_name || nextJob?.service_name || wrapUp[wrapUp.length - 1]?.service_name || '—') as string;
 
   const recurrence = ai.recurrence ?? null;
   const tags: string[] = Array.isArray(row.tags) ? [...row.tags] : [];
@@ -320,21 +349,8 @@ export function toDisplayClient(
         : 0,
       lastVisit: lastJob ? fmtShortDate(lastJob.scheduled_at as string) : '—',
     },
-    upcoming: future.map(j => {
-      const startStr = fmtTime(j?.scheduled_at as string);
-      const endStr = fmtEndTime(j?.scheduled_at as string, j?.estimated_hours as number);
-      return {
-        id: j?.id as string,
-        date: fmtShortDate(j?.scheduled_at as string),
-        service: j?.service_name as string,
-        time: endStr ? `${startStr} – ${endStr}` : startStr,
-        amt: fmtMoney(computeJobTotal(j)),
-        job_status: (j?.job_status as string) || 'Scheduled',
-        payment_status: (j?.payment_status as string) || '',
-        billedTo: billedToName(j),
-        serviceFor: serviceForName(j),
-      };
-    }),
+    upcoming: future.map(toUpcomingLabelled),
+    needsWrapUp: wrapUp.map(toUpcomingLabelled),
     history: past.map(j => ({
       id: j?.id as string,
       date: fmtShortDate(j?.scheduled_at as string),

@@ -22,6 +22,42 @@ function formatDate(dateStr) {
   return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+// One job row in the Upcoming / Needs-wrap-up lists. wrapUp swaps the "Scheduled"
+// pill for an attention-coloured "Needs wrap-up" one (job is past-dated, not upcoming).
+function JobRow({ T, j, openJob, wrapUp = false }) {
+  return (
+    <button type="button" onClick={() => openJob(j.id)} style={{
+      background: T.card, border: `1.5px solid ${T.cardBorder}`,
+      borderRadius: 13, padding: '10px 12px',
+      display: 'flex', alignItems: 'center', gap: 12,
+      cursor: 'pointer', width: '100%', textAlign: 'left',
+    }}>
+      <div style={{
+        width: 50, flexShrink: 0, textAlign: 'center',
+        background: T.pinkTint, borderRadius: 10, padding: '6px 0', border: `1px solid ${T.pinkBorder}`,
+      }}>
+        <div style={{ fontFamily: T.font, fontSize: 9, fontWeight: 900, color: T.pink, textTransform: 'uppercase', lineHeight: 1 }}>{j.date.split(' ')[0]}</div>
+        <div style={{ fontFamily: T.serif, fontSize: 15, fontWeight: 700, color: T.pink, marginTop: 1 }}>{j.date.split(' ')[1]}</div>
+      </div>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontFamily: T.serif, fontSize: 16, fontWeight: 500, color: T.ink, letterSpacing: '-0.2px' }}>{j.service}</div>
+        <div style={{ fontFamily: T.font, fontSize: 13, color: T.inkSub, fontWeight: 600, marginTop: 3, display: 'flex', alignItems: 'center', gap: 4 }}>
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+          {j.time}
+        </div>
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 5 }}>
+        <AmtCell amount={j.amt} size={14} />
+        <span style={{
+          background: wrapUp ? T.status.attention.pill : T.pinkTint, color: wrapUp ? T.status.attention.text : T.pink,
+          borderRadius: 5, padding: '1px 6px',
+          fontFamily: T.font, fontSize: 8.5, fontWeight: 700, letterSpacing: '0.4px', textTransform: 'uppercase',
+        }}>{wrapUp ? 'Needs wrap-up' : 'Scheduled'}</span>
+      </div>
+    </button>
+  );
+}
+
 export default function ClientProfile() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -554,6 +590,16 @@ export default function ClientProfile() {
           )}
         </div>
 
+        {/* Needs wrap-up: Scheduled but past-dated (never marked Completed) */}
+        {client.needsWrapUp.length > 0 && (
+          <>
+            <SectionLabel>Needs wrap-up</SectionLabel>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14 }}>
+              {client.needsWrapUp.map((j) => <JobRow key={j.id} T={T} j={j} openJob={openJob} wrapUp />)}
+            </div>
+          </>
+        )}
+
         {/* Upcoming */}
         <SectionLabel>Upcoming</SectionLabel>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14 }}>
@@ -575,37 +621,7 @@ export default function ClientProfile() {
                 }}>Book now</button>
             </div>
           ) : (
-            client.upcoming.map((j, i) => (
-              <button type="button" key={i} onClick={() => openJob(j.id)} style={{
-                background: T.card, border: `1.5px solid ${T.cardBorder}`,
-                borderRadius: 13, padding: '10px 12px',
-                display: 'flex', alignItems: 'center', gap: 12,
-                cursor: 'pointer', width: '100%', textAlign: 'left',
-              }}>
-                <div style={{
-                  width: 50, flexShrink: 0, textAlign: 'center',
-                  background: T.pinkTint, borderRadius: 10, padding: '6px 0', border: `1px solid ${T.pinkBorder}`,
-                }}>
-                  <div style={{ fontFamily: T.font, fontSize: 9, fontWeight: 900, color: T.pink, textTransform: 'uppercase', lineHeight: 1 }}>{j.date.split(' ')[0]}</div>
-                  <div style={{ fontFamily: T.serif, fontSize: 15, fontWeight: 700, color: T.pink, marginTop: 1 }}>{j.date.split(' ')[1]}</div>
-                </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontFamily: T.serif, fontSize: 16, fontWeight: 500, color: T.ink, letterSpacing: '-0.2px' }}>{j.service}</div>
-                  <div style={{ fontFamily: T.font, fontSize: 13, color: T.inkSub, fontWeight: 600, marginTop: 3, display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-                    {j.time}
-                  </div>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 5 }}>
-                  <AmtCell amount={j.amt} size={14} />
-                  <span style={{
-                    background: T.pinkTint, color: T.pink,
-                    borderRadius: 5, padding: '1px 6px',
-                    fontFamily: T.font, fontSize: 8.5, fontWeight: 700, letterSpacing: '0.4px', textTransform: 'uppercase',
-                  }}>Scheduled</span>
-                </div>
-              </button>
-            ))
+            client.upcoming.map((j) => <JobRow key={j.id} T={T} j={j} openJob={openJob} />)
           )}
         </div>
 

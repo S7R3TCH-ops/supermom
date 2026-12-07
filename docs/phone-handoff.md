@@ -190,6 +190,11 @@ Open minors: Finance CSV column order shifts; New Job "loading" copy and a faile
 
 Seasonal background palette; full button/workflow audit; geofence silent failures; migration to the rewrite scaffold; swipe-to-delete; branch `shelved/fuzzy-service-booking`.
 
+## Known unknowns
+
+- The "Supermom phone tests" session could not be read from the PC. If it left anything open beyond DNS and the invoices, add it here.
+- Unconfirmed: other sheets that share `.sm-scroll` may have a 100px empty tail at the bottom.
+
 ## Notes for a phone session
 
 - Never push `main` without Joel saying that this deploys to live production.

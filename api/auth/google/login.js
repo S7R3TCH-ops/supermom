@@ -1,32 +1,66 @@
 import { google } from 'googleapis';
+import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
+import { requireUser } from '../../_lib/authGuard.js';
+import { canConnectCalendar, nonceCookie, settingsErrorUrl, signState } from '../../_lib/gcalOauth.js';
 
 export default async function handler(req, res) {
-  const { business_id } = req.query;
-  if (!business_id) return res.redirect('/settings?error=missing_business_id');
+  res.setHeader('Cache-Control', 'no-store');
 
-  const base = process.env.APP_BASE_URL || 'http://localhost:3000';
+  // Older cached app versions still navigate here; send them back to Settings.
+  if (req.method === 'GET') {
+    return res.redirect(settingsErrorUrl('Please close and reopen the app, then try again.'));
+  }
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
 
-  const nonce = crypto.randomBytes(16).toString('hex');
-  const state = Buffer.from(JSON.stringify({ nonce, business_id })).toString('base64url');
-  const secure = base.startsWith('https') ? '; Secure' : '';
-  res.setHeader('Set-Cookie', `gcal_oauth_nonce=${nonce}; HttpOnly; SameSite=Lax; Max-Age=600; Path=/${secure}`);
+  const supabaseUrl = process.env.VITE_SUPABASE_URL;
+  const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!supabaseUrl || !supabaseServiceKey || !process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
+    console.error('GCal Login Error: server configuration missing');
+    return res.status(500).json({ error: 'Google Calendar connect is not configured.' });
+  }
 
-  const oauth2Client = new google.auth.OAuth2(
-    process.env.GOOGLE_CLIENT_ID,
-    process.env.GOOGLE_CLIENT_SECRET,
-    `${base}/api/auth/google/callback`
-  );
+  try {
+    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey, { auth: { persistSession: false } });
+    const auth = await requireUser(req, supabaseAdmin);
+    if (auth.error) return res.status(auth.error.status).json({ error: auth.error.message });
 
-  const url = oauth2Client.generateAuthUrl({
-    access_type: 'offline',
-    scope: [
-      'https://www.googleapis.com/auth/calendar.events',
-      'https://www.googleapis.com/auth/calendar.readonly',
-    ],
-    prompt: 'consent',
-    state,
-  });
+    let business_id;
+    try {
+      business_id = req.body?.business_id; // Vercel's body getter throws on invalid JSON
+    } catch {
+      business_id = null;
+    }
+    if (typeof business_id !== 'string' || !business_id) {
+      return res.status(400).json({ error: 'Missing business_id' });
+    }
+    if (!canConnectCalendar(auth, business_id)) {
+      return res.status(403).json({ error: 'Only the business owner can connect Google Calendar.' });
+    }
 
-  res.redirect(url);
+    const base = process.env.APP_BASE_URL || 'http://localhost:3000';
+    const nonce = crypto.randomBytes(16).toString('hex');
+
+    const oauth2Client = new google.auth.OAuth2(
+      process.env.GOOGLE_CLIENT_ID,
+      process.env.GOOGLE_CLIENT_SECRET,
+      `${base}/api/auth/google/callback`
+    );
+
+    const url = oauth2Client.generateAuthUrl({
+      access_type: 'offline',
+      scope: [
+        'https://www.googleapis.com/auth/calendar.events',
+        'https://www.googleapis.com/auth/calendar.readonly',
+      ],
+      prompt: 'consent',
+      state: signState({ nonce, business_id, user_id: auth.user.id }),
+    });
+
+    res.setHeader('Set-Cookie', nonceCookie(nonce, base));
+    return res.status(200).json({ url });
+  } catch (err) {
+    console.error('GCal Login Error:', err?.message);
+    return res.status(500).json({ error: 'Could not start Google Calendar connect. Please try again.' });
+  }
 }

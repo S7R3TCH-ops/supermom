@@ -13,6 +13,7 @@ import { usePushSubscription } from '../hooks/usePushSubscription';
 import { SectionLabel } from '../components/ui/typography';
 import WorkerCatalogSheet from '../components/sheets/WorkerCatalogSheet';
 import { triggerHaptic } from '../lib/haptics';
+import { requestGoogleConnectUrl } from '../lib/googleConnect';
 
 function ToggleBtn({ show, onToggle }) {
   return (
@@ -86,6 +87,9 @@ export default function Settings() {
   const [gcalOn, setGcalOn] = useState(false);
   const [gcalExpired, setGcalExpired] = useState(false);
   const [gcalBusinessId, setGcalBusinessId] = useState(null);
+  const [gcalBusy, setGcalBusy] = useState(false);
+  const gcalBusyRef = useRef(false);
+  const gcalBusyTimer = useRef(null);
   const [showWorkers, setShowWorkers] = useState(false);
   const [resetConfirm, setResetConfirm] = useState(false);
 
@@ -147,6 +151,36 @@ export default function Settings() {
     window.addEventListener('gcal-token-expired', handleExpired);
     return () => window.removeEventListener('gcal-token-expired', handleExpired);
   }, [user]);
+
+  function setGcalConnecting(on) {
+    clearTimeout(gcalBusyTimer.current);
+    gcalBusyRef.current = on;
+    setGcalBusy(on);
+  }
+
+  // Coming back from Google with the browser's back button restores this page as it was left.
+  useEffect(() => {
+    const onPageShow = (e) => { if (e.persisted) setGcalConnecting(false); };
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      window.removeEventListener('pageshow', onPageShow);
+      clearTimeout(gcalBusyTimer.current);
+    };
+  }, []);
+
+  async function handleConnectGoogle() {
+    if (gcalBusyRef.current) return;
+    setGcalConnecting(true);
+    try {
+      // Resolved at tap time: an admin can switch viewpoint while this screen is open.
+      window.location.href = await requestGoogleConnectUrl(await getCurrentBusinessId());
+      // If Google opened over the app and was dismissed, this page never reloads: free the button.
+      gcalBusyTimer.current = setTimeout(() => setGcalConnecting(false), 8000);
+    } catch (e) {
+      setGcalConnecting(false);
+      toast.error(e.message || 'Could not start Google Calendar connect.');
+    }
+  }
 
   // Handle OAuth callback params (?sync=success or ?error=...)
   useEffect(() => {
@@ -659,17 +693,19 @@ export default function Settings() {
             </div>
             <button
               type="button"
-              onClick={() => window.location.href = `/api/auth/google/login?business_id=${gcalBusinessId}`}
+              onClick={handleConnectGoogle}
+              disabled={!gcalBusinessId || gcalBusy}
               style={{
                 background: gcalExpired ? T.amberFg : 'transparent',
                 border: `1.5px solid ${gcalExpired ? T.amberFg : T.cardBorder}`,
                 borderRadius: 8, padding: '6px 12px',
                 fontSize: 11, fontWeight: 700,
                 color: gcalExpired ? 'white' : T.pink,
-                cursor: 'pointer',
+                cursor: !gcalBusinessId || gcalBusy ? 'default' : 'pointer',
+                opacity: !gcalBusinessId || gcalBusy ? 0.6 : 1,
               }}
             >
-              {gcalOn ? 'Reconnect' : 'Connect'}
+              {gcalBusy ? 'Opening…' : gcalOn ? 'Reconnect' : 'Connect'}
             </button>
           </div>
           {gcalExpired && (

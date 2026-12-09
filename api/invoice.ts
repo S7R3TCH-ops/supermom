@@ -6,6 +6,7 @@ import { decorateInvoiceWithBalances } from '../src/lib/invoiceBalances.js';
 import { logServerError } from './_lib/errorLog.js';
 import { APP_ORIGIN, invoiceViewUrl, normalizeRecipient, domainCanReceiveMail, safeAttachmentName, safeDisplayName, stripControl, buildInvoiceEmailText, formatServiceDates } from './_lib/invoiceEmail.js';
 import { isPeriodInvoice, monthLabel, invoiceFileLabel } from '../src/lib/periodInvoice.js';
+import { redactInvoiceServiceLocations } from '../src/lib/serviceLocation.js';
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -152,7 +153,9 @@ async function handleJsonRead(req, res) {
   try {
     const decorated = await decorateInvoiceWithBalances(sb, invoice);
     res.setHeader('Cache-Control', 'no-store');
-    return res.status(200).json(decorated);
+    // Public + unauthenticated: never send a job's on-site contact / private label, and send
+    // addresses only when this invoice's tick is on. `has_service_address` keeps the owner's tick.
+    return res.status(200).json(redactInvoiceServiceLocations(decorated));
   } catch (err) {
     console.error('[invoice/json] decoration failed:', err);
     return res.status(500).json({ error: 'Failed to load invoice' });

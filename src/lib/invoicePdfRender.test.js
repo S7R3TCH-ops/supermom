@@ -110,14 +110,16 @@ describe('buildInvoicePdfBuffer', () => {
     const withLoc = (on) => {
       const invoice = makeInvoice();
       invoice.show_service_address = on;
-      invoice.invoice_jobs[0].jobs.service_location = { label: 'Mom house', street: '9 Oak Ave', city: 'Acton' };
+      invoice.invoice_jobs[0].jobs.service_location = { label: 'Mom house', street: '9 Oak Ave', city: 'Acton', contact_name: 'Zed Contact', contact_phone: '+15555550142' };
       return invoice;
     };
     const off = pdfText(await buildInvoicePdfBuffer(withLoc(false)));
     const on = pdfText(await buildInvoicePdfBuffer(withLoc(true)));
-    expect(off).not.toContain('9 Oak Ave');
+    expect(off).not.toContain('Oak Ave');
     expect(on.toLowerCase()).toContain('service location');
-    expect(on).toContain('9 Oak Ave');
+    expect(on).toContain('Oak Ave, Acton'); // (pdf text extraction drops the leading digit)
+    expect(on).not.toContain('Mom house'); // the private label never prints
+    expect(on).not.toContain('Zed Contact');
   }, 30000);
 
   it('renders a job with no scheduled_time / no duration without crashing', async () => {

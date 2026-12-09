@@ -49,7 +49,7 @@ describe('serviceLocation', () => {
   });
 });
 
-import { invoiceServiceLocations, invoiceHasServiceAddress } from './serviceLocation';
+import { invoiceServiceLocations, invoiceHasServiceAddress, redactInvoiceServiceLocations, sameServiceLocation } from './serviceLocation';
 describe('invoice service locations', () => {
   const inv = (on) => ({
     show_service_address: on,
@@ -65,10 +65,61 @@ describe('invoice service locations', () => {
     expect(invoiceServiceLocations({ invoice_jobs: inv(true).invoice_jobs })).toEqual([]);
   });
   it('lists distinct addresses, skips jobs without one', () => {
-    expect(invoiceServiceLocations(inv(true))).toEqual(['Mom: 1 A, Acton', '2 B']);
+    expect(invoiceServiceLocations(inv(true))).toEqual(['1 A, Acton', '2 B']); // address only, never the private label
   });
   it('offers the switch only when some job has an address', () => {
     expect(invoiceHasServiceAddress(inv(false))).toBe(true);
     expect(invoiceHasServiceAddress({ invoice_jobs: [{ jobs: { service_location: { contact_name: 'Jo' } } }] })).toBe(false);
+  });
+});
+
+describe('public invoice redaction', () => {
+  const loc = { label: 'PRIVATE-LABEL', street: '1 A', unit: '4', city: 'Acton', province: 'ON', postal_code: 'L7J 1A1', contact_name: 'PRIVATE-NAME', contact_phone: '+15555550142', id: 'saved-1' };
+  const inv = (on) => ({
+    id: 'inv-1', show_service_address: on,
+    invoice_jobs: [
+      { job_id: 'j1', jobs: { id: 'j1', service_name: 'Clean', service_location: { ...loc } } },
+      { job_id: 'j2', jobs: { id: 'j2', service_name: 'Clean', service_location: { contact_name: 'PRIVATE-NAME', contact_phone: '+15555550142' } } },
+      { job_id: 'j3', jobs: { id: 'j3', service_location: null } },
+      { job_id: 'j4', jobs: null },
+    ],
+  });
+  const noSecrets = (out) => expect(JSON.stringify(out)).not.toMatch(/PRIVATE|5555550142|saved-1|contact_/);
+
+  it('switch off: no service_location on any job, but the owner still learns an address exists', () => {
+    const out = redactInvoiceServiceLocations(inv(false));
+    noSecrets(out);
+    expect(out.invoice_jobs.every(ij => !ij.jobs || !('service_location' in ij.jobs))).toBe(true);
+    expect(out.has_service_address).toBe(true);
+    expect(out.invoice_jobs[0].jobs.service_name).toBe('Clean');
+  });
+  it('switch on: address fields only, contact-only location becomes none', () => {
+    const out = redactInvoiceServiceLocations(inv(true));
+    noSecrets(out);
+    expect(out.invoice_jobs[0].jobs.service_location).toEqual({ street: '1 A', unit: '4', city: 'Acton', province: 'ON', postal_code: 'L7J 1A1' });
+    expect('service_location' in out.invoice_jobs[1].jobs).toBe(false);
+    expect(out.invoice_jobs[3].jobs).toBeNull();
+    expect(out.has_service_address).toBe(true);
+    // the printed lines still work from the redacted copy
+    expect(invoiceServiceLocations(out)).toEqual(['4-1 A, Acton, ON, L7J 1A1']);
+  });
+  it('has_service_address is false when no job has an address, and wins over rows when present', () => {
+    expect(redactInvoiceServiceLocations({ invoice_jobs: [{ jobs: { service_location: { contact_name: 'x' } } }] }).has_service_address).toBe(false);
+    expect(invoiceHasServiceAddress({ has_service_address: true, invoice_jobs: [] })).toBe(true);
+  });
+  it('does not mutate its input', () => {
+    const src = inv(false);
+    redactInvoiceServiceLocations(src);
+    expect(src.invoice_jobs[0].jobs.service_location.label).toBe('PRIVATE-LABEL');
+  });
+});
+
+describe('sameServiceLocation', () => {
+  it('ignores whitespace/empties, notices any real change incl. contact', () => {
+    expect(sameServiceLocation(null, { street: ' ' })).toBe(true);
+    expect(sameServiceLocation({ street: '1 A ', city: 'X' }, { city: 'X', street: '1 A' })).toBe(true);
+    expect(sameServiceLocation({ street: '1 A' }, { street: '2 A' })).toBe(false);
+    expect(sameServiceLocation({ street: '1 A' }, { street: '1 A', contact_name: 'Jo' })).toBe(false);
+    expect(sameServiceLocation(null, { street: '1 A' })).toBe(false);
   });
 });

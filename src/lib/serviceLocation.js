@@ -87,24 +87,63 @@ export function savedLocationLabel(loc) {
  * Service-location lines to print on an invoice/receipt (PDF + web, mirrored).
  * Only when the invoice's per-invoice switch (`show_service_address`, default off) is on.
  * Distinct addresses across the invoice's jobs, in job order; a job with no service
- * address of its own prints nothing. Each entry: "Label: address" or just the address.
+ * address of its own prints nothing. Address only: the private label ("Mom's house")
+ * and the on-site contact never print.
  */
 export function invoiceServiceLocations(invoice) {
   if (!invoice || !invoice.show_service_address) return [];
   const seen = new Set();
   const out = [];
   for (const ij of invoice.invoice_jobs || []) {
-    const loc = ij?.jobs?.service_location;
-    const addr = serviceLocationAddress(loc);
+    const addr = serviceLocationAddress(ij?.jobs?.service_location);
     if (!addr || seen.has(addr)) continue;
     seen.add(addr);
-    const label = clean(loc.label);
-    out.push(label ? `${label}: ${addr}` : addr);
+    out.push(addr);
   }
   return out;
 }
 
-/** True when any job on the invoice has its own service address (decides if the switch is offered). */
+/**
+ * True when any job on the invoice has its own service address (decides if the switch is
+ * offered). The public JSON read strips locations, so it sends the answer as the
+ * address-free boolean `has_service_address`; that wins when present.
+ */
 export function invoiceHasServiceAddress(invoice) {
+  if (typeof invoice?.has_service_address === 'boolean') return invoice.has_service_address;
   return (invoice?.invoice_jobs || []).some(ij => hasServiceAddress(ij?.jobs?.service_location));
+}
+
+const PUBLIC_ADDRESS_FIELDS = ['street', 'unit', 'city', 'province', 'postal_code'];
+
+/**
+ * Public-read redaction for GET /api/invoice?format=json (unauthenticated, id is the only
+ * input). Returns a copy of the invoice where each job's `service_location` is:
+ *   - dropped when the invoice's switch is off,
+ *   - reduced to address fields when it is on (never label, contact_*, or an id).
+ * `has_service_address` (a plain boolean, computed from the raw rows first) tells the owner
+ * UI whether to offer the tick without exposing any location text.
+ */
+export function redactInvoiceServiceLocations(invoice) {
+  if (!invoice) return invoice;
+  const has = invoiceHasServiceAddress(invoice);
+  const show = !!invoice.show_service_address;
+  const invoice_jobs = (invoice.invoice_jobs || []).map(ij => {
+    if (!ij || !ij.jobs) return ij;
+    const { service_location, ...jobRest } = ij.jobs;
+    let addr = null;
+    if (show && hasServiceAddress(service_location)) {
+      addr = {};
+      for (const k of PUBLIC_ADDRESS_FIELDS) {
+        const v = clean(service_location[k]);
+        if (v) addr[k] = v;
+      }
+    }
+    return { ...ij, jobs: addr ? { ...jobRest, service_location: addr } : jobRest };
+  });
+  return { ...invoice, invoice_jobs, has_service_address: has };
+}
+
+/** True when two locations are the same after normalizing (used to skip no-op writes). */
+export function sameServiceLocation(a, b) {
+  return JSON.stringify(normalizeServiceLocation(a)) === JSON.stringify(normalizeServiceLocation(b));
 }

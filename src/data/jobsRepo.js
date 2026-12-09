@@ -11,6 +11,7 @@ import { MONEY_FIELDS } from '../lib/jobDraftPolicy';
 import { composeTorontoISO as _composeTorontoISO } from '../lib/dateUtils';
 import { billingClientId, isBilledElsewhere, billedToFilter, servedOrBilledFilter, normalizeBillTo, billToChangeBlocker } from '../lib/billTo';
 import { monthLabel } from '../lib/periodInvoice';
+import { normalizeServiceLocation } from '../lib/serviceLocation';
 import { setJobWorkers, markJobWorkerPaid, fetchJobWorkers, fetchJobWorkersForJobs } from './jobWorkersRepo';
 import { getClientCreditBalance, getJobIssuedCredit, applyCredit, issueCredit, moveCreditBackFromJob } from './creditsRepo';
 import { logClientError } from '../lib/errorTracking';
@@ -32,7 +33,7 @@ const SELECT_LIST = [
   'additional_cost', 'additional_cost_notes', 'additional_costs_json', 'total_amount',
   'job_status', 'payment_status', 'payment_method', 'job_notes', 'completion_notes', 'photo_links',
   'calendar_event_id', 'ai_context', 'deleted_at', 'notes_resolved_at',
-  'distance_to_km', 'distance_home_km',
+  'distance_to_km', 'distance_home_km', 'service_location',
 ].join(', ');
 
 export async function fetchActiveJobs() {
@@ -1293,6 +1294,11 @@ function normalizeJobPayload(payload) {
   // Bill To: '' (picker cleared) or same-as-client is stored as NULL.
   if ('bill_to_client_id' in clean) {
     clean.bill_to_client_id = normalizeBillTo(clean.bill_to_client_id, clean.client_id);
+  }
+
+  // Service location: empty / whitespace-only is stored as NULL (client's own address).
+  if ('service_location' in clean) {
+    clean.service_location = normalizeServiceLocation(clean.service_location);
   }
 
   // 2. Ensure numbers are numbers

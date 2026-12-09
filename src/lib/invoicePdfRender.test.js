@@ -106,6 +106,20 @@ describe('buildInvoicePdfBuffer', () => {
     expect(buf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
   }, 30000);
 
+  it('prints the service address only when the per-invoice switch is on', async () => {
+    const withLoc = (on) => {
+      const invoice = makeInvoice();
+      invoice.show_service_address = on;
+      invoice.invoice_jobs[0].jobs.service_location = { label: 'Mom house', street: '9 Oak Ave', city: 'Acton' };
+      return invoice;
+    };
+    const off = pdfText(await buildInvoicePdfBuffer(withLoc(false)));
+    const on = pdfText(await buildInvoicePdfBuffer(withLoc(true)));
+    expect(off).not.toContain('9 Oak Ave');
+    expect(on.toLowerCase()).toContain('service location');
+    expect(on).toContain('9 Oak Ave');
+  }, 30000);
+
   it('renders a job with no scheduled_time / no duration without crashing', async () => {
     const invoice = makeInvoice();
     invoice.invoice_jobs = [

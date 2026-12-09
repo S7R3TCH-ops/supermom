@@ -8,6 +8,8 @@ import { fetchClients, setPendingNote } from '../../data/clientsRepo';
 import { fetchWorkersWithSkills } from '../../data/workersRepo';
 import { toDisplayClient } from '../../data/selectors';
 import BillToPicker from '../ui/BillToPicker';
+import ServiceLocationPicker from '../ui/ServiceLocationPicker';
+import { normalizeServiceLocation, serviceLocationAddress, serviceContactLine } from '../../lib/serviceLocation';
 import { normalizeBillTo } from '../../lib/billTo';
 import { useToast } from '../../context/ToastContext';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
@@ -113,10 +115,14 @@ export default function NewJobSheet({ prefillClientId, prefillData, onClose }) {
   // Bill To: '' = the client themselves; otherwise a company client's id.
   const [billToClientId, setBillToClientId] = useState(prefillData?.bill_to_client_id || '');
 
+  // Service location + on-site contact (v0.13.126): null/empty = the client's own address.
+  const [serviceLocation, setServiceLocation] = useState(prefillData?.service_location || null);
+
   const [prevClientId, setPrevClientId] = useState(clientId);
   if (clientId !== prevClientId) {
     setPrevClientId(clientId);
     setBillToClientId('');
+    setServiceLocation(null);
     if (!clientId) setClientJobs([]);
   }
 
@@ -162,8 +168,10 @@ export default function NewJobSheet({ prefillClientId, prefillData, onClose }) {
     }
   }, [business]);
 
+  const serviceAddr = serviceLocationAddress(serviceLocation);
   useEffect(() => {
-    const dest = selectedClient?.address;
+    // Drive estimate goes to where the job really is (service address when set).
+    const dest = serviceAddr || selectedClient?.address;
     if (!dest) { setDriveTime(null); return; }
     // Drive estimate starts from the business's own address (street if set), not a
     // hardcoded town — same origin the Home drive chain uses.
@@ -183,7 +191,7 @@ export default function NewJobSheet({ prefillClientId, prefillData, onClose }) {
       .catch(() => { if (!cancelled) setDriveTime(null); })
       .finally(() => { if (!cancelled) setDriveTimeLoading(false); });
     return () => { cancelled = true; };
-  }, [selectedClient?.address, business?.address, business?.city, business?.province, business?.postal_code]);
+  }, [selectedClient?.address, serviceAddr, business?.address, business?.city, business?.province, business?.postal_code]);
 
   const scheduledISO = useMemo(() => composeTorontoISO(date, time), [date, time]);
   const isPastBooking = useMemo(() => {
@@ -305,6 +313,7 @@ export default function NewJobSheet({ prefillClientId, prefillData, onClose }) {
       const payload = {
         client_id: clientId,
         bill_to_client_id: normalizeBillTo(billToClientId, clientId),
+        service_location: normalizeServiceLocation(serviceLocation),
         service_id: serviceId,
         service_name: svc?.name,
         scheduled_date: date,
@@ -401,6 +410,8 @@ export default function NewJobSheet({ prefillClientId, prefillData, onClose }) {
               selectedClient={selectedClient}
               billToClientId={billToClientId}
               setBillToClientId={setBillToClientId}
+              serviceLocation={serviceLocation}
+              setServiceLocation={setServiceLocation}
               services={services}
               serviceId={serviceId}
               onPickService={onPickService}
@@ -459,6 +470,7 @@ export default function NewJobSheet({ prefillClientId, prefillData, onClose }) {
               taxEnabled={taxEnabled}
               driveTime={driveTime}
               driveTimeLoading={driveTimeLoading}
+              serviceLocation={serviceLocation}
               T={T}
             />
           )}
@@ -620,7 +632,7 @@ function fmtMins(min) {
 
 function Step2What({
   setActivePicker,
-  selectedClient, billToClientId, setBillToClientId, services, serviceId, onPickService,
+  selectedClient, billToClientId, setBillToClientId, serviceLocation, setServiceLocation, services, serviceId, onPickService,
   date, time, setTime, duration, setDuration,
   recurrence, setRecurrence, notes, setNotes, notesCarried, setNotesCarried,
   aiDuration, aiLoading, aiReason, suggestedTime,
@@ -681,6 +693,15 @@ function Step2What({
         serviceClientName={selectedClient?.name}
         value={billToClientId}
         onChange={setBillToClientId}
+      />
+
+      {/* Where + who on site (defaults to the client's own address) */}
+      <ServiceLocationPicker
+        T={T}
+        clientId={selectedClient?.id}
+        clientAddress={selectedClient?.address}
+        value={serviceLocation}
+        onChange={setServiceLocation}
       />
 
       {/* Service Selection */}
@@ -1013,12 +1034,14 @@ function Step3Review({
   customPrice, additionalCosts,
   workers, workerId, workerPay,
   taxEnabled,
-  driveTime, driveTimeLoading,
+  driveTime, driveTimeLoading, serviceLocation,
   T
 }) {
   const assignedWorker = workers?.find(w => w.id === workerId) || null;
   const service = services.find(s => s.id === serviceId);
   const hasConflict = conflicts.length > 0;
+  const serviceAddr = serviceLocationAddress(serviceLocation);
+  const serviceContact = serviceContactLine(serviceLocation);
 
   const startFmt = fmtTime12(time);
   const endFmt = addMinutes(time, duration);
@@ -1074,6 +1097,15 @@ function Step3Review({
           </div>
         </div>
 
+        {/* Service location + on-site contact (only when set) */}
+        {(serviceAddr || serviceContact) && (
+          <div style={{ position: 'relative' }}>
+            <div style={{ fontSize: 10, color: 'var(--pink-label)', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '1.2px', marginBottom: 2 }}>Where</div>
+            {serviceAddr && <div style={{ fontFamily: T.serif, fontSize: 15, fontWeight: 500, color: 'white' }}>{serviceAddr}</div>}
+            {serviceContact && <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', marginTop: 2 }}>On site: {serviceContact}</div>}
+          </div>
+        )}
+
         {/* Recurrence */}
         <div style={{ position: 'relative' }}>
           <div style={{ fontSize: 10, color: 'var(--pink-label)', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '1.2px', marginBottom: 2 }}>Recurrence</div>
@@ -1103,7 +1135,7 @@ function Step3Review({
           <div>
             <div style={{ fontSize: 10, color: 'var(--pink-label)', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '1.2px', marginBottom: 1 }}>Drive to {selectedClient?.raw?.first_name || selectedClient?.name}</div>
             <div style={{ fontFamily: T.serif, fontSize: 14, fontWeight: 500, color: driveTime ? 'white' : 'rgba(255,255,255,0.45)', fontStyle: driveTime ? 'normal' : 'italic' }}>
-              {driveTimeLoading ? 'Calculating…' : driveTime ? `~${driveTime} from home` : selectedClient?.address ? 'Unable to calculate' : 'No address on file'}
+              {driveTimeLoading ? 'Calculating…' : driveTime ? `~${driveTime} from home` : (serviceAddr || selectedClient?.address) ? 'Unable to calculate' : 'No address on file'}
             </div>
           </div>
         </div>

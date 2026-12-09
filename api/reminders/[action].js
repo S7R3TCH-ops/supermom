@@ -17,6 +17,7 @@ import { createClient } from '@supabase/supabase-js';
 import webpush from 'web-push';
 import { requireUser } from '../_lib/authGuard.js';
 import { isBilledElsewhere } from '../../src/lib/billTo.js';
+import { serviceLocationAddress } from '../../src/lib/serviceLocation.js';
 import { logServerError } from '../_lib/errorLog.js';
 import { torontoDateStr, torontoToUtc } from '../_lib/torontoTime.js';
 import {
@@ -187,7 +188,7 @@ async function runPushSweep(sb) {
     const { data: jobs, error: jobsErr } = await sb
       .from('jobs')
       .select(`
-        id, client_id, bill_to_client_id, scheduled_date, scheduled_time, estimated_hours, job_notes, ai_context,
+        id, client_id, bill_to_client_id, service_location, scheduled_date, scheduled_time, estimated_hours, job_notes, ai_context,
         clients!jobs_client_id_fkey(first_name, last_name, street, city, province, postal_code, pending_note, pending_note_source_job_id)
       `)
       .eq('business_id', biz.id)
@@ -250,7 +251,7 @@ async function runPushSweep(sb) {
       if (isLeaveDue({ now, startAt, leaveAt, gateLeaveAt })) {
         candidateCount += 1;
         const { title, body } = buildLeaveBody({
-          clientName, startAt, leaveAt, driveSeconds, address: clientAddress(client),
+          clientName, startAt, leaveAt, driveSeconds, address: serviceLocationAddress(job.service_location) || clientAddress(client),
         });
         const pushLogId = await claimPushLog(sb, {
           businessId: biz.id, jobId: job.id, kind: 'leave', jobStartAt: startAt.toISOString(), title, body,

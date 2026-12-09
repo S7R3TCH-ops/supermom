@@ -7,6 +7,7 @@ import { computeJobTotal, JobInput } from '../lib/financialMath';
 import { fmtMoney } from '../lib/money';
 import { billingClientId, isBilledElsewhere } from '../lib/billTo.js';
 import { streetLine } from '../lib/address.js';
+import { effectiveJobAddress } from '../lib/serviceLocation.js';
 import { isWrapUpDue } from '../lib/wrapUp';
 
 const PALETTE = [
@@ -399,7 +400,9 @@ export function toDisplayJob(
     billed_elsewhere: billedElsewhere,
     client_init: c ? c.init : '?',
     client_color: c ? c.color : '#888',
-    address: c ? c.address : '',
+    // Where the work happens: the job's own service location when set, else the client's address.
+    address: effectiveJobAddress(jobRow, c ? c.address : ''),
+    service_location: (jobRow.service_location as Record<string, string> | null) ?? null,
     client_notes: c?.note || '',
     client_ai_context: (c?.raw?.ai_context as Record<string, unknown>) || {},
     client_tags: Array.isArray(c?.raw?.tags) ? c.raw.tags as string[] : [],

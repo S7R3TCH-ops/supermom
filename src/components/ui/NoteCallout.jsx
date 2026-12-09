@@ -1,12 +1,13 @@
 // High-contrast pink callout for job_notes/completion_notes — was plain italic muted text, easy to miss (Sandra's "more in my face" ask).
 //
-// Job-note visibility v2 (2026-09-18): gains `status` ('open' | 'done' | null)
-// and `onToggleDone`. `status` is null for every existing caller (Completed
-// jobs' notes, client-level notes elsewhere) — that path is pixel-identical
-// to before. 'open'/'done' are for a Scheduled job's job_notes only (see
-// src/lib/noteState.js). `onToggleDone`, when passed, renders a Done/Undo
-// control — omit it to render the callout with no interactive control (e.g.
-// JobCard's compact notes, which are deliberately non-interactive).
+// Job-note visibility v3: `status` ('open' | 'done' | null) and `onToggleDone`.
+// 'open'/'done' apply to job_notes on Scheduled jobs and Completed jobs
+// (within NOTE_CARD_RECENT_DAYS on cards, or any age in the detail sheet; see
+// src/lib/noteState.js). `status` is null for plain/non-actionable notes
+// (completion notes, older Completed card notes, client-level notes, Cancelled
+// jobs). `onToggleDone`, when passed, renders a Done/Undo control — omit it to
+// render the callout with no interactive control (e.g. JobCard's compact notes,
+// which are deliberately non-interactive).
 //
 // The NOTE pill always uses T.pink (theme-aware — light/dark mode still
 // change it) and never the host card's own accent color (e.g. the Next-up
@@ -125,8 +126,8 @@ export default function NoteCallout({ T, mode, label, text, compact = false, onD
     );
   }
 
-  // status === null — exactly today's plain callout (Completed jobs' notes,
-  // and every other existing caller). Unchanged.
+  // status === null — plain callout (completion notes, older Completed card
+  // notes, client-level notes, Cancelled jobs). Unchanged.
   return (
     <div style={{ background: T.pinkTint, border: `1.5px solid ${T.pink}`, borderRadius: 12, padding: '11px 13px', marginBottom: 10 }}>
       <div style={{ fontFamily: T.font, fontSize: 9.5, fontWeight: 700, letterSpacing: '1.1px', textTransform: 'uppercase', color: mode === 'dark' ? '#FF78B0' : T.pink, marginBottom: 6 }}>✦ {label}</div>

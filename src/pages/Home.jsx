@@ -1015,12 +1015,6 @@ export default function Home() {
                               <div style={{ fontSize: 13, fontWeight: 700, color: DEEP_ROSE, textTransform: 'uppercase', letterSpacing: '0.5px', marginTop: 3 }}>
                                 {next.service_name}
                               </div>
-                              {next.notes && (
-                                <NoteCallout
-                                  T={T} text={next.notes} compact
-                                  status={isNoteOpen(next.raw) ? 'open' : isNoteDone(next.raw) ? 'done' : null}
-                                />
-                              )}
                               {next.worker_name && (
                                 <div style={{ fontSize: 11, color: T.inkMuted, marginTop: 3 }}>{getWorkerLabel(business, next.assignee_type)}: {next.worker_name}</div>
                               )}
@@ -1041,6 +1035,14 @@ export default function Home() {
                               )}
                             </div>
                           </div>
+                          {next.notes && !isNoteDone(next.raw) && (
+                            <div style={{ marginBottom: 10, position: 'relative' }}>
+                              <NoteCallout
+                                T={T} text={next.notes} compact
+                                status={isNoteOpen(next.raw) ? 'open' : isNoteDone(next.raw) ? 'done' : null}
+                              />
+                            </div>
+                          )}
                         </>
                       );
                     })()}

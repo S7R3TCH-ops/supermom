@@ -28,7 +28,7 @@ vi.mock('@supabase/supabase-js', () => ({
 process.env.VITE_SUPABASE_URL = 'http://x';
 process.env.SUPABASE_SERVICE_ROLE_KEY = 'k';
 
-const { default: handler } = await import('./invoice.ts');
+const { default: handler } = await import('../invoice.ts');
 
 const BIZ = 'biz-1';
 const SECRET_LABEL = 'ZZ-PRIVATE-LABEL';

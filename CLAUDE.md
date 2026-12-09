@@ -216,6 +216,7 @@ Model tiering and Opus use: see the global ~/.claude/CLAUDE.md 'Model usage' sec
 - **Read `DESIGN.md` before writing any component** — all tokens, typography, component anatomy defined there
 - **Mobile-first** — design for 390px iPhone viewport first
 - **Keyboard aware** — use `useKeyboardFocus` hook to adjust padding in bottom sheets
+- **Leave nothing unused (Joel, 2026-12-09, permanent)**: every change removes what it replaces (code, columns, files, flags, branches) in the same release. A column or table that can only be dropped after the deploy gets a dated drop task in second-brain `tasks.md` at the same time. Abandoned ideas are taken out, not left switched off. Before adding a column or table, check that existing data cannot already answer it. Reviews check for leftovers. Drops on prod: prove unused (code, SQL functions, triggers, policies, views), back up the data, Joel runs the SQL.
 - **Increment version** in `package.json` on every meaningful release
 - **Test on both** Joel's Pixel 10 Pro (Android) and Sandra's iPhone
 

@@ -49,7 +49,7 @@ describe('serviceLocation', () => {
   });
 });
 
-import { invoiceServiceLocations, invoiceHasServiceAddress, redactInvoiceServiceLocations, sameServiceLocation } from './serviceLocation';
+import { invoiceServiceLocations, invoiceHasServiceAddress, redactInvoiceServiceLocations, sameServiceLocation, serviceLocationPatch } from './serviceLocation';
 describe('invoice service locations', () => {
   const inv = (on) => ({
     show_service_address: on,
@@ -121,5 +121,18 @@ describe('sameServiceLocation', () => {
     expect(sameServiceLocation({ street: '1 A' }, { street: '2 A' })).toBe(false);
     expect(sameServiceLocation({ street: '1 A' }, { street: '1 A', contact_name: 'Jo' })).toBe(false);
     expect(sameServiceLocation(null, { street: '1 A' })).toBe(false);
+  });
+});
+
+describe('serviceLocationPatch', () => {
+  it('omits service_location when unchanged (a series price edit must not touch siblings)', () => {
+    expect(serviceLocationPatch({ street: '1 A' }, { street: '1 A' })).toEqual({});
+    expect(serviceLocationPatch(null, null)).toEqual({});
+    expect(serviceLocationPatch({ street: ' ' }, null)).toEqual({});
+  });
+  it('includes it when changed or cleared', () => {
+    expect(serviceLocationPatch({ street: '2 B' }, { street: '1 A' })).toEqual({ service_location: { street: '2 B' } });
+    expect(serviceLocationPatch(null, { street: '1 A' })).toEqual({ service_location: null });
+    expect(serviceLocationPatch({ street: '1 A', contact_name: 'Jo' }, { street: '1 A' })).toEqual({ service_location: { street: '1 A', contact_name: 'Jo' } });
   });
 });

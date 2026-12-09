@@ -129,3 +129,11 @@ describe('revertJobToPreCompletion reopens a carried note', () => {
     expect(db.jobs[0].notes_resolved_at).toBe('2026-12-08T10:00:00Z');
   });
 });
+
+describe('service location contact phone is stored normalized (A13)', () => {
+  it('updateJob writes the on-site phone as E.164', async () => {
+    fake = createFakeSupabase({ jobs: [visit(1)] });
+    await updateJob('j1', { service_location: { street: '1 Oak Ave', contact_name: 'Jo', contact_phone: '(555) 555-0142' } }, 'this');
+    expect(fake.db.jobs[0].service_location.contact_phone).toBe('+15555550142');
+  });
+});

@@ -147,3 +147,12 @@ export function redactInvoiceServiceLocations(invoice) {
 export function sameServiceLocation(a, b) {
   return JSON.stringify(normalizeServiceLocation(a)) === JSON.stringify(normalizeServiceLocation(b));
 }
+
+/**
+ * Patch fragment for a job edit: `{ service_location }` only when it really changed, else `{}`.
+ * A series edit (All/Future) applies its patch to every sibling, so an unchanged location must
+ * be left out or a price edit would overwrite each sibling's own location.
+ */
+export function serviceLocationPatch(next, current) {
+  return sameServiceLocation(next, current) ? {} : { service_location: normalizeServiceLocation(next) };
+}

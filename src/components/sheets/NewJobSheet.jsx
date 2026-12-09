@@ -10,6 +10,7 @@ import { toDisplayClient } from '../../data/selectors';
 import BillToPicker from '../ui/BillToPicker';
 import ServiceLocationPicker from '../ui/ServiceLocationPicker';
 import { normalizeServiceLocation, serviceLocationAddress, serviceContactLine } from '../../lib/serviceLocation';
+import { formatPhone } from '../../lib/phone';
 import { normalizeBillTo } from '../../lib/billTo';
 import { useToast } from '../../context/ToastContext';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
@@ -1041,7 +1042,7 @@ function Step3Review({
   const service = services.find(s => s.id === serviceId);
   const hasConflict = conflicts.length > 0;
   const serviceAddr = serviceLocationAddress(serviceLocation);
-  const serviceContact = serviceContactLine(serviceLocation);
+  const serviceContact = serviceContactLine(serviceLocation && { ...serviceLocation, contact_phone: formatPhone(serviceLocation.contact_phone) });
 
   const startFmt = fmtTime12(time);
   const endFmt = addMinutes(time, duration);

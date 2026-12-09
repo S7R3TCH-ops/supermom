@@ -14,8 +14,9 @@ import { recalcInvoiceTotal } from '../../data/invoicesRepo';
 import { openInvoice } from '../../lib/openInvoice';
 import { isBilledElsewhere } from '../../lib/billTo';
 import ServiceLocationPicker from '../ui/ServiceLocationPicker';
-import { normalizeServiceLocation, serviceLocationAddress, serviceContactLine } from '../../lib/serviceLocation';
-import { phoneDigits } from '../../lib/phone';
+import { normalizeServiceLocation, serviceLocationAddress, serviceContactLine, serviceLocationPatch } from '../../lib/serviceLocation';
+import { phoneDigits, formatPhone } from '../../lib/phone';
+import { normalizeLocationPhone } from '../../lib/serviceLocationPhone';
 import BillToPicker from '../ui/BillToPicker';
 import { fetchCompanyClients } from '../../data/clientsRepo';
 import { deriveJobStage, getPolicyMessage, validateJobDraft, buildFinancialPatch, isHoursLocked, resolveBillableHours } from '../../lib/jobDraftPolicy';
@@ -370,7 +371,7 @@ export default function JobDetailSheet({ jobId, onClose }) {
         delete nextAiContext.drive_to_live;
       }
       // A moved service address invalidates the cached drive time to it.
-      const newSvc = normalizeServiceLocation(form.service_location);
+      const newSvc = normalizeServiceLocation(normalizeLocationPhone(form.service_location));
       if (serviceLocationAddress(newSvc) !== serviceLocationAddress(job.service_location)) {
         delete nextAiContext.drive_to;
         delete nextAiContext.drive_to_live;
@@ -382,7 +383,8 @@ export default function JobDetailSheet({ jobId, onClose }) {
         service_name:    form.service_name,
         service_id:      form.service_id,
         job_notes:       form.job_notes || null,
-        service_location: newSvc,
+        // Only when it really changed: a price edit for All/Future must not overwrite siblings' own locations.
+        ...serviceLocationPatch(newSvc, normalizeLocationPhone(job.service_location)),
         ...(noteTextChanged && job.notes_resolved_at ? { notes_resolved_at: null } : {}),
         worker_id:       form.worker_id || null,
         worker_pay:      form.worker_id && form.worker_pay !== '' ? Number(form.worker_pay) : null,
@@ -721,7 +723,7 @@ function ReadMode({
           {serviceContactLine(job.service_location) && (
             <Row T={T} label="On-site contact" value={
               phoneDigits(job.service_location.contact_phone)
-                ? <>{job.service_location.contact_name ? `${job.service_location.contact_name} · ` : ''}<a href={`tel:${phoneDigits(job.service_location.contact_phone)}`} style={{ color: T.pink }}>{job.service_location.contact_phone}</a></>
+                ? <>{job.service_location.contact_name ? `${job.service_location.contact_name} · ` : ''}<a href={`tel:${phoneDigits(job.service_location.contact_phone)}`} style={{ color: T.pink }}>{formatPhone(job.service_location.contact_phone)}</a></>
                 : serviceContactLine(job.service_location)
             } />
           )}

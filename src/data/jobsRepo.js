@@ -12,6 +12,7 @@ import { composeTorontoISO as _composeTorontoISO } from '../lib/dateUtils';
 import { billingClientId, isBilledElsewhere, billedToFilter, servedOrBilledFilter, normalizeBillTo, billToChangeBlocker } from '../lib/billTo';
 import { monthLabel } from '../lib/periodInvoice';
 import { normalizeServiceLocation, serviceLocationAddress } from '../lib/serviceLocation';
+import { normalizeLocationPhone } from '../lib/serviceLocationPhone';
 import { setJobWorkers, markJobWorkerPaid, fetchJobWorkers, fetchJobWorkersForJobs } from './jobWorkersRepo';
 import { getClientCreditBalance, getJobIssuedCredit, applyCredit, issueCredit, moveCreditBackFromJob } from './creditsRepo';
 import { logClientError } from '../lib/errorTracking';
@@ -1338,7 +1339,7 @@ function normalizeJobPayload(payload) {
 
   // Service location: empty / whitespace-only is stored as NULL (client's own address).
   if ('service_location' in clean) {
-    clean.service_location = normalizeServiceLocation(clean.service_location);
+    clean.service_location = normalizeServiceLocation(normalizeLocationPhone(clean.service_location));
   }
 
   // 2. Ensure numbers are numbers

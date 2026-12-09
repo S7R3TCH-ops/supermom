@@ -63,7 +63,9 @@ export function getBriefingMessage({ allDone, activeJob, next, now, todayJobs, a
   }
 
   if (attentionItemCount > 0) {
-    return `${attentionItemCount} job${attentionItemCount > 1 ? 's' : ''} need wrapping up. Let's tidy those out.`;
+    return attentionItemCount === 1
+      ? "1 job needs wrapping up. Let's tidy that out."
+      : `${attentionItemCount} jobs need wrapping up. Let's tidy those out.`;
   }
 
   try {

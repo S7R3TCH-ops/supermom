@@ -156,3 +156,26 @@ export function sameServiceLocation(a, b) {
 export function serviceLocationPatch(next, current) {
   return sameServiceLocation(next, current) ? {} : { service_location: normalizeServiceLocation(next) };
 }
+
+const contactPair = (loc) => ({ contact_name: clean(loc?.contact_name), contact_phone: clean(loc?.contact_phone) });
+const hasContact = (loc) => !!(clean(loc?.contact_name) || clean(loc?.contact_phone));
+
+/**
+ * The on-site contact to carry when the picker's choice changes.
+ *   - Choosing a saved place that has a contact takes its name + phone as a pair.
+ *   - Otherwise a contact that came from the place being left (it still equals that saved
+ *     place's contact) is dropped; one the user typed themselves is kept.
+ * `current` = the job's current location/contact, `prevSaved` = the saved place the picker was
+ * on (or null), `nextSaved` = the saved place being chosen (or null for client address/custom).
+ */
+export function contactAfterPick(current, prevSaved, nextSaved) {
+  if (nextSaved && hasContact(nextSaved)) return contactPair(nextSaved);
+  const cur = contactPair(current);
+  if (prevSaved && hasContact(prevSaved)) {
+    const prev = contactPair(prevSaved);
+    if (cur.contact_name === prev.contact_name && cur.contact_phone === prev.contact_phone) {
+      return { contact_name: '', contact_phone: '' };
+    }
+  }
+  return cur;
+}

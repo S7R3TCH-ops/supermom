@@ -1,12 +1,13 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchClientById, updateClient } from '../../data/clientsRepo';
 import { SectionLabel } from './typography';
 import {
   hasServiceAddress, normalizeServiceLocation, normalizeSavedLocations, snapshotFromSaved,
-  serviceLocationAddress, savedLocationLabel,
+  serviceLocationAddress, savedLocationLabel, contactAfterPick,
 } from '../../lib/serviceLocation';
 import { normalizePhone } from '../../lib/phone';
+import { normalizeLocationPhone } from '../../lib/serviceLocationPhone';
 import { streetLine } from '../../lib/address';
 
 // "Where is the job?" + "Who's on site?" for a job (v0.13.126).
@@ -28,7 +29,13 @@ export default function ServiceLocationPicker({ T, clientId, clientAddress = '',
     staleTime: 0,
   });
   const saved = normalizeSavedLocations(client?.service_locations);
-  const [customOpen, setCustomOpen] = useState(false);
+  const uid = useId();
+  // The chosen option lives in state (not derived from the field values), so the address inputs
+  // do not vanish while she types and the select does not jump. '' = client's address,
+  // 'custom' = a typed address, otherwise a saved place's id. A job that already has an address
+  // starts on 'custom' and is upgraded to its saved place once the client's places have loaded.
+  const [pickedMode, setMode] = useState(() => (hasServiceAddress(value) ? 'custom' : ''));
+  const [touched, setTouched] = useState(false);
   const [saveBusy, setSaveBusy] = useState(false);
   const [saveMsg, setSaveMsg] = useState('');
 
@@ -38,33 +45,50 @@ export default function ServiceLocationPicker({ T, clientId, clientAddress = '',
     : '');
   const loc = value || {};
   const matchedSaved = hasServiceAddress(loc) ? saved.find(s => sameAddress(s, loc)) : null;
-  const mode = matchedSaved ? matchedSaved.id
-    : (hasServiceAddress(loc) || customOpen) ? 'custom'
-    : '';
 
-  const set = (k, v) => onChange({ ...loc, [k]: v });
+  // Derived, no effects: before she touches the picker, a job whose address is one of the client's
+  // saved places shows that place (the list loads after mount). A saved-place choice no longer holds
+  // once the caller clears the location (e.g. another client was picked).
+  const upgraded = !touched && pickedMode === 'custom' && matchedSaved ? matchedSaved.id : pickedMode;
+  const mode = upgraded && upgraded !== 'custom' && !hasServiceAddress(value) ? '' : upgraded;
+
+  const set = (k, v) => { setTouched(true); onChange({ ...loc, [k]: v }); };
   const contact = { contact_name: loc.contact_name || '', contact_phone: loc.contact_phone || '' };
 
   function onPickMode(next) {
+    setTouched(true);
     setSaveMsg('');
-    if (next === '') { setCustomOpen(false); onChange({ ...contact }); return; }
+    const prevSaved = saved.find(x => x.id === mode) || null;
+    const nextSaved = saved.find(x => x.id === next) || null;
+    // A saved place's contact travels with it as a pair; a contact she typed herself stays.
+    const nextContact = contactAfterPick(loc, prevSaved, nextSaved);
+    setMode(next);
+    if (next === '') { onChange({ ...nextContact }); return; }
     if (next === 'custom') {
-      setCustomOpen(true);
-      onChange({ ...contact, province: client?.province || '' });
+      onChange({ ...nextContact, province: client?.province || '' });
       return;
     }
-    const s = saved.find(x => x.id === next);
-    setCustomOpen(false);
-    const snap = snapshotFromSaved(s) || {};
-    onChange({ ...snap, contact_name: snap.contact_name || contact.contact_name, contact_phone: snap.contact_phone || contact.contact_phone });
+    const snap = snapshotFromSaved(nextSaved) || {};
+    delete snap.contact_name; delete snap.contact_phone;
+    onChange({ ...snap, ...nextContact });
   }
 
   async function saveToClient() {
-    const snap = normalizeServiceLocation({ ...loc, contact_name: loc.contact_name, contact_phone: loc.contact_phone });
-    if (!snap || !hasServiceAddress(snap)) return;
+    const snap = normalizeServiceLocation(normalizeLocationPhone(loc));
+    if (!client || !snap || !hasServiceAddress(snap)) return; // never write from a client that has not loaded
     setSaveBusy(true); setSaveMsg('');
     try {
-      const current = normalizeSavedLocations(client?.service_locations);
+      // The cached client can be stale (another device, or the sheet open for a while): re-read the
+      // places right before appending, and abort if that read fails rather than replace the list.
+      let fresh;
+      try { fresh = await fetchClientById(clientId); } catch { fresh = null; }
+      if (!fresh) { setSaveMsg("Couldn't check this client's saved places, so nothing was saved. Try again."); return; }
+      const current = normalizeSavedLocations(fresh.service_locations);
+      if (current.some(x => sameAddress(x, snap))) {
+        await qc.invalidateQueries({ queryKey: ['client-service-locations', clientId] });
+        setSaveMsg('Already saved for this client');
+        return;
+      }
       await updateClient(clientId, { service_locations: [...current, { id: crypto.randomUUID(), ...snap }] });
       await qc.invalidateQueries({ queryKey: ['client-service-locations', clientId] });
       setSaveMsg('Saved to this client');
@@ -80,8 +104,15 @@ export default function ServiceLocationPicker({ T, clientId, clientAddress = '',
     padding: '9px 11px', color: T.ink, fontSize: 13, width: '100%', boxSizing: 'border-box',
     fontFamily: T.font,
   };
-  const smallLabel = { fontSize: 10, fontWeight: 700, letterSpacing: '0.4px', textTransform: 'uppercase', color: T.inkMuted, marginBottom: 4 };
+  const smallLabel = { display: 'block', fontSize: 10, fontWeight: 700, letterSpacing: '0.4px', textTransform: 'uppercase', color: T.inkMuted, marginBottom: 4 };
   const dupe = hasServiceAddress(loc) && saved.some(s => sameAddress(s, loc));
+  const fid = (k) => `${uid}-${k}`;
+  const field = (k, text, extra = {}) => (
+    <div style={extra.wrap}>
+      <label htmlFor={fid(k)} style={smallLabel}>{text}</label>
+      <input id={fid(k)} style={inputStyle} value={loc[k] || ''} onChange={e => set(k, e.target.value)} placeholder={extra.placeholder} />
+    </div>
+  );
 
   return (
     <div>
@@ -101,41 +132,26 @@ export default function ServiceLocationPicker({ T, clientId, clientAddress = '',
 
       {mode === 'custom' && (
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 8 }}>
-          <div style={{ gridColumn: '1 / -1' }}>
-            <div style={smallLabel}>Name (optional)</div>
-            <input style={inputStyle} value={loc.label || ''} onChange={e => set('label', e.target.value)} placeholder="e.g. Mom's house" />
-          </div>
-          <div style={{ gridColumn: '1 / -1' }}>
-            <div style={smallLabel}>Street</div>
-            <input style={inputStyle} value={loc.street || ''} onChange={e => set('street', e.target.value)} placeholder="Street address" />
-          </div>
-          <div>
-            <div style={smallLabel}>Unit / apt</div>
-            <input style={inputStyle} value={loc.unit || ''} onChange={e => set('unit', e.target.value)} />
-          </div>
-          <div>
-            <div style={smallLabel}>City</div>
-            <input style={inputStyle} value={loc.city || ''} onChange={e => set('city', e.target.value)} />
-          </div>
-          <div>
-            <div style={smallLabel}>Province</div>
-            <input style={inputStyle} value={loc.province || ''} onChange={e => set('province', e.target.value)} />
-          </div>
-          <div>
-            <div style={smallLabel}>Postal code</div>
-            <input style={inputStyle} value={loc.postal_code || ''} onChange={e => set('postal_code', e.target.value)} placeholder="A1A 1A1" />
-          </div>
-          {clientId && hasServiceAddress(loc) && !dupe && (
+          {field('label', 'Name (optional)', { wrap: { gridColumn: '1 / -1' }, placeholder: "e.g. Mom's house" })}
+          {field('street', 'Street', { wrap: { gridColumn: '1 / -1' }, placeholder: 'Street address' })}
+          {field('unit', 'Unit / apt')}
+          {field('city', 'City')}
+          {field('province', 'Province')}
+          {field('postal_code', 'Postal code', { placeholder: 'A1A 1A1' })}
+          {clientId && ((hasServiceAddress(loc) && !dupe) || saveMsg) && (
             <div style={{ gridColumn: '1 / -1' }}>
-              <button
-                type="button"
-                onClick={saveToClient}
-                disabled={saveBusy}
-                style={{ background: 'none', border: 'none', color: T.pink, fontFamily: T.font, fontSize: 12, fontWeight: 600, cursor: 'pointer', padding: '4px 0' }}
-              >
-                {saveBusy ? 'Saving…' : `+ Save this address to ${client?.first_name || 'this client'}'s places`}
-              </button>
-              {saveMsg && <span style={{ fontSize: 11, color: T.inkMuted, marginLeft: 8 }}>{saveMsg}</span>}
+              {hasServiceAddress(loc) && !dupe && (
+                <button
+                  type="button"
+                  onClick={saveToClient}
+                  disabled={saveBusy || !client}
+                  style={{ background: 'none', border: 'none', color: T.pink, fontFamily: T.font, fontSize: 13, fontWeight: 600, cursor: saveBusy || !client ? 'not-allowed' : 'pointer', padding: '4px 0', minHeight: 44, opacity: !client ? 0.5 : 1 }}
+                >
+                  {saveBusy ? 'Saving…' : `+ Save this address to ${client?.first_name || 'this client'}'s places`}
+                </button>
+              )}
+              {/* Outside the button's gate: saving makes the address a duplicate, which hides the button. */}
+              {saveMsg && <div role="status" style={{ fontSize: 12, color: T.inkMuted }}>{saveMsg}</div>}
             </div>
           )}
         </div>
@@ -143,20 +159,20 @@ export default function ServiceLocationPicker({ T, clientId, clientAddress = '',
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 10 }}>
         <div>
-          <div style={smallLabel}>On-site contact</div>
+          <label htmlFor={fid('cname')} style={smallLabel}>On-site contact</label>
           <input
+            id={fid('cname')}
             style={inputStyle}
-            aria-label="On-site contact name"
             value={contact.contact_name}
             onChange={e => set('contact_name', e.target.value)}
             placeholder="Name"
           />
         </div>
         <div>
-          <div style={smallLabel}>Contact phone</div>
+          <label htmlFor={fid('cphone')} style={smallLabel}>Contact phone</label>
           <input
+            id={fid('cphone')}
             style={inputStyle}
-            aria-label="On-site contact phone"
             type="tel"
             value={contact.contact_phone}
             onChange={e => set('contact_phone', e.target.value)}

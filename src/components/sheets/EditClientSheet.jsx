@@ -12,6 +12,7 @@ import { RECURRENCE } from '../../data/services';
 import GrabBar from '../ui/GrabBar';
 import CompanyToggleFields from '../ui/CompanyToggleFields';
 import { normalizeSavedLocations } from '../../lib/serviceLocation';
+import { normalizeLocationPhone } from '../../lib/serviceLocationPhone';
 import { normalizePhone, formatPhone } from '../../lib/phone';
 import { triggerHaptic } from '../../lib/haptics';
 
@@ -115,6 +116,8 @@ export default function EditClientSheet({ clientId, onClose }) {
   async function handleSave() {
     if (isCompany ? !company.trim() : !first.trim()) { setErr(isCompany ? 'Company name is required' : 'First name is required'); return; }
     setBusy(true); setErr('');
+    // Saved places keep their on-site phone as E.164, like every other phone in the app.
+    const savedPlacesForSave = normalizeSavedLocations(places.map(normalizeLocationPhone));
     try {
       await updateClient(clientId, {
         first_name: first.trim(),
@@ -127,7 +130,7 @@ export default function EditClientSheet({ clientId, onClose }) {
         city: city.trim() || null,
         postal_code: postalCode.trim().toUpperCase() || null,
         // Only sent when changed, so an unrelated client edit never touches the column.
-        ...(JSON.stringify(normalizeSavedLocations(places)) !== origPlaces ? { service_locations: normalizeSavedLocations(places) } : {}),
+        ...(JSON.stringify(savedPlacesForSave) !== origPlaces ? { service_locations: savedPlacesForSave } : {}),
         status,
         notes: notes.trim() || null,
         tags,
@@ -310,14 +313,14 @@ export default function EditClientSheet({ clientId, onClose }) {
                     <input className="sm-input" style={inputStyle} value={pl.contact_name || ''} onChange={e => upd('contact_name', e.target.value)} placeholder="On-site contact" aria-label="Location contact name" />
                     <input className="sm-input" style={inputStyle} type="tel" value={pl.contact_phone || ''} onChange={e => upd('contact_phone', e.target.value)} placeholder="Contact phone" aria-label="Location contact phone" />
                     <button type="button" onClick={() => setPlaces(list => list.filter((_, j) => j !== i))}
-                      style={{ gridColumn: '1 / -1', background: 'none', border: 'none', color: T.inkMuted, fontSize: 12, cursor: 'pointer', textAlign: 'left', padding: '2px 0', fontFamily: T.font }}>
+                      style={{ gridColumn: '1 / -1', background: 'none', border: 'none', color: T.inkMuted, fontSize: 13, cursor: 'pointer', textAlign: 'left', padding: '2px 0', minHeight: 44, fontFamily: T.font }}>
                       Remove this location
                     </button>
                   </div>
                 );
               })}
               <button type="button" onClick={() => setPlaces(list => [...list, { id: crypto.randomUUID(), label: '', street: '', city: '', province: '', postal_code: '' }])}
-                style={{ background: 'none', border: 'none', color: T.pink, fontSize: 13, fontWeight: 600, cursor: 'pointer', padding: '4px 0', fontFamily: T.font }}>
+                style={{ background: 'none', border: 'none', color: T.pink, fontSize: 13, fontWeight: 600, cursor: 'pointer', padding: '4px 0', minHeight: 44, fontFamily: T.font }}>
                 + Add a location
               </button>
             </div>

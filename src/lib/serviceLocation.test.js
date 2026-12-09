@@ -136,3 +136,22 @@ describe('serviceLocationPatch', () => {
     expect(serviceLocationPatch({ street: '1 A', contact_name: 'Jo' }, { street: '1 A' })).toEqual({ service_location: { street: '1 A', contact_name: 'Jo' } });
   });
 });
+
+import { contactAfterPick } from './serviceLocation';
+describe('contactAfterPick', () => {
+  const momsPlace = { id: 'a', street: '1 A', contact_name: 'Pat', contact_phone: '+15555550142' };
+  const noContactPlace = { id: 'b', street: '2 B' };
+  it('choosing a saved place with a contact takes its name and phone as a pair', () => {
+    expect(contactAfterPick({ contact_name: 'Typed', contact_phone: '' }, null, momsPlace)).toEqual({ contact_name: 'Pat', contact_phone: '+15555550142' });
+    expect(contactAfterPick({ contact_name: 'Old', contact_phone: '+15555550199' }, null, { ...momsPlace, contact_phone: '' })).toEqual({ contact_name: 'Pat', contact_phone: '' });
+  });
+  it('leaving a saved place drops the contact that came from it', () => {
+    expect(contactAfterPick({ contact_name: 'Pat', contact_phone: '+15555550142' }, momsPlace, null)).toEqual({ contact_name: '', contact_phone: '' });
+    expect(contactAfterPick({ contact_name: 'Pat', contact_phone: '+15555550142' }, momsPlace, noContactPlace)).toEqual({ contact_name: '', contact_phone: '' });
+  });
+  it('keeps a contact the user typed themselves', () => {
+    expect(contactAfterPick({ contact_name: 'Sam', contact_phone: '' }, momsPlace, null)).toEqual({ contact_name: 'Sam', contact_phone: '' });
+    expect(contactAfterPick({ contact_name: 'Sam', contact_phone: '+15555550177' }, noContactPlace, null)).toEqual({ contact_name: 'Sam', contact_phone: '+15555550177' });
+    expect(contactAfterPick(null, null, null)).toEqual({ contact_name: '', contact_phone: '' });
+  });
+});

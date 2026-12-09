@@ -176,7 +176,7 @@ export default function ServiceLocationPicker({ T, clientId, clientAddress = '',
             type="tel"
             value={/^\+1\d{10}$/.test(contact.contact_phone) ? formatPhone(contact.contact_phone) : contact.contact_phone}
             onChange={e => set('contact_phone', e.target.value)}
-            onBlur={e => { const n = normalizePhone(e.target.value); if (n && n !== e.target.value) set('contact_phone', n); }}
+            onBlur={e => { const n = normalizePhone(e.target.value); if (n && n !== contact.contact_phone) set('contact_phone', n); }}
             placeholder="(555) 555-5555"
           />
         </div>

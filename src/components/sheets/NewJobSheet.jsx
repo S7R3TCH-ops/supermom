@@ -698,6 +698,7 @@ function Step2What({
 
       {/* Where + who on site (defaults to the client's own address) */}
       <ServiceLocationPicker
+        key={selectedClient?.id}
         T={T}
         clientId={selectedClient?.id}
         clientAddress={selectedClient?.address}

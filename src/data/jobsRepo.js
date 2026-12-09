@@ -437,9 +437,6 @@ export async function updateJob(id, patch, seriesAction = 'this') {
       : setJobWorkers(j.id, businessId, [])));
   }
 
-  // Every affected visit, awaited: closing the app mid-way would leave the rest stale in Google.
-  await syncJobsToGCal(data);
-
   // Update the template itself if 'all'
   if (seriesAction === 'all') {
     await supabase
@@ -456,6 +453,9 @@ export async function updateJob(id, patch, seriesAction = 'this') {
       .eq('id', job.template_id)
       .eq('business_id', businessId);
   }
+
+  // Every affected visit, awaited: closing the app mid-way would leave the rest stale in Google.
+  await syncJobsToGCal(data);
 
   return decorateJob(data.find(j => j.id === id) || data[0]);
 }

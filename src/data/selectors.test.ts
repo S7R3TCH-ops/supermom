@@ -166,3 +166,20 @@ describe('toDisplayJob — billing client', () => {
     expect(d.billing_client_name).toBe('Jane');
   });
 });
+
+describe('toDisplayJob — service location', () => {
+  const clients = { c1: { id: 'c1', name: 'Pat', init: 'P', color: '#111', address: '1 Client St, Georgetown', raw: {} } } as never;
+  const base = { id: 'j1', client_id: 'c1', scheduled_date: '2026-12-10', scheduled_time: '09:00' };
+  it('uses the client address when the job has no service location', () => {
+    expect(toDisplayJob(base as never, clients)?.address).toBe('1 Client St, Georgetown');
+  });
+  it('uses the service address (maps, drive time, calendar) when set', () => {
+    const j = toDisplayJob({ ...base, service_location: { street: '9 Oak', city: 'Acton', contact_name: 'Jo' } } as never, clients);
+    expect(j?.address).toBe('9 Oak, Acton');
+    expect(j?.service_location?.contact_name).toBe('Jo');
+  });
+  it('keeps the client address for a contact-only override', () => {
+    const j = toDisplayJob({ ...base, service_location: { contact_name: 'Jo' } } as never, clients);
+    expect(j?.address).toBe('1 Client St, Georgetown');
+  });
+});

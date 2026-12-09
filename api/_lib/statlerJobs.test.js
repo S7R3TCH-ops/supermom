@@ -125,6 +125,24 @@ describe('getJobDetail', () => {
     expect(JSON.stringify(out.body)).not.toMatch(/"pay"|777/); // worker pay never exposed
     expect(client).toMatchObject({ name: 'Ann Rae', phone: '(416) 555-0100', email: 'ann@example.com', address: '1 Main St, Georgetown, ON, L7G 1A1', access_info: 'Key under mat' });
   });
+  it('plain job: visit_address is the client address and there is no service_location', async () => {
+    const { job, client } = (await getJobDetail(fakeSupabase, BIZ, JOB)).body;
+    expect(job.visit_address).toBe(client.address);
+    expect(job.service_location).toBeNull();
+  });
+  it('a job with its own service location + on-site contact: the visit address is that place, the client address stays separate', async () => {
+    jobRow().service_location = { label: "Mom's house", street: '9 Oak Ave', city: 'Acton', province: 'ON', postal_code: 'L7J 1A1', contact_name: 'Pat', contact_phone: '+15555550142' };
+    const { job, client } = (await getJobDetail(fakeSupabase, BIZ, JOB)).body;
+    expect(job.visit_address).toBe('9 Oak Ave, Acton, ON, L7J 1A1');
+    expect(job.service_location).toEqual({ label: "Mom's house", address: '9 Oak Ave, Acton, ON, L7J 1A1', on_site_contact: { name: 'Pat', phone: '(555) 555-0142' } });
+    expect(client.address).toBe('1 Main St, Georgetown, ON, L7G 1A1');
+  });
+  it("contact-only location (client's address, a neighbour lets her in): visit address stays the client's", async () => {
+    jobRow().service_location = { contact_name: 'Pat', contact_phone: '+15555550142' };
+    const { job } = (await getJobDetail(fakeSupabase, BIZ, JOB)).body;
+    expect(job.visit_address).toBe('1 Main St, Georgetown, ON, L7G 1A1');
+    expect(job.service_location).toEqual({ label: null, address: null, on_site_contact: { name: 'Pat', phone: '(555) 555-0142' } });
+  });
   it('rejects a non-uuid id and a job from another business', async () => {
     expect((await getJobDetail(fakeSupabase, BIZ, 'nope')).status).toBe(400);
     expect((await getJobDetail(fakeSupabase, BIZ, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc')).status).toBe(404);

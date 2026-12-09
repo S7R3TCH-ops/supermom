@@ -3,6 +3,7 @@ import { Document, Page, View, Text, Image, StyleSheet, renderToBuffer } from '@
 import { computeJobFinancials } from '../../src/lib/financialMath.js';
 import { getJobPaymentBadge, describeJobCalc } from '../../src/lib/invoiceBalances.js';
 import { formatPhone } from '../../src/lib/phone.js';
+import { invoiceServiceLocations } from '../../src/lib/serviceLocation.js';
 import { isPeriodInvoice, buildPeriodLine, invoiceIssuedTo, monthLabel } from '../../src/lib/periodInvoice.js';
 
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -165,6 +166,8 @@ function InvoiceDocument({ invoice }) {
   const bizCity    = [[biz.city, biz.province].filter(Boolean).join(', '), biz.postal_code].filter(Boolean).join(' ');
   const issued     = invoiceIssuedTo(client);
   const clientCity = issued.city;
+  // Per-invoice switch (default off), mirrored in InvoiceView.jsx - keep both in sync.
+  const serviceLocs = invoiceServiceLocations(invoice);
   const appBase    = process.env.APP_BASE_URL || 'https://app.supermomforhire.com';
   const logoUrl    = biz.logo_url?.startsWith('http') ? biz.logo_url : `${appBase}/branding/logo-final-white-bg.png`;
 
@@ -210,6 +213,12 @@ function InvoiceDocument({ invoice }) {
           V({ style: s.metaRow }, T({ style: s.metaKey }, 'DUE DATE'), T({ style: s.metaVal }, formatDate(invoice.due_date))),
         ),
       ),
+
+      // ── Service location (only when Sandra switched it on for this invoice) ──
+      serviceLocs.length > 0 ? V({ key: 'svc-loc', style: { marginBottom: 12 } },
+        T({ style: s.infoLabel }, 'Service location'),
+        ...serviceLocs.map((line, i) => T({ key: `svc-${i}`, style: s.infoMuted }, line)),
+      ) : null,
 
       // ── Table header ──
       V({ style: s.tableHeaderRow },

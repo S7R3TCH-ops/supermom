@@ -1,6 +1,9 @@
 import { google } from 'googleapis';
 import { createClient } from '@supabase/supabase-js';
 import { formatPhone } from '../_lib/phone.js';
+import { serviceLocationAddress, serviceContactLine, hasServiceAddress } from '../../src/lib/serviceLocation.js';
+import { getWorkerLabel } from '../../src/lib/labels.js';
+import { logServerError } from '../_lib/errorLog.js';
 
 const supabase = createClient(
   process.env.VITE_SUPABASE_URL,
@@ -46,6 +49,49 @@ async function mergeAiContext(jobId, patch) {
     ai_context: { ...(fresh.ai_context || {}), ...patch },
   }).eq('id', jobId);
   if (writeErr) throw new Error(`GCal: could not save job ${jobId} ai_context: ${writeErr.message}`);
+}
+
+// Who is assigned to the job, for the event title/description. Two plain queries (no PostgREST
+// embeds on the new job_workers FK), both scoped to the job's business. A soft-deleted worker
+// who is still assigned keeps their name (no deleted_at filter on purpose). Never throws and
+// never includes pay: a failed lookup logs and the event syncs without a name.
+async function loadAssignedWorkers(job) {
+  try {
+    const { data: assigns, error: aErr } = await supabase
+      .from('job_workers')
+      .select('worker_id')
+      .eq('job_id', job.id)
+      .eq('business_id', job.business_id);
+    if (aErr) throw new Error(aErr.message);
+    const ids = (assigns || []).map((a) => a.worker_id).filter(Boolean);
+    if (!ids.length) return [];
+    const { data: ws, error: wErr } = await supabase
+      .from('workers')
+      .select('id, name, person_type')
+      .eq('business_id', job.business_id)
+      .in('id', ids);
+    if (wErr) throw new Error(wErr.message);
+    const byId = new Map((ws || []).map((w) => [w.id, w]));
+    const workers = ids.map((id) => byId.get(id)).filter((w) => w && String(w.name || '').trim());
+    if (!workers.length) return [];
+    const { data: biz, error: bErr } = await supabase
+      .from('businesses')
+      .select('ai_profile')
+      .eq('id', job.business_id)
+      .maybeSingle();
+    // A missing business row only costs the custom labels (defaults apply).
+    if (bErr) console.error(`GCal: business label lookup failed for job ${job.id}:`, bErr.message);
+    return workers.map((w) => ({ name: String(w.name).trim(), label: getWorkerLabel(biz, w.person_type) }));
+  } catch (err) {
+    console.error(`GCal: worker lookup failed for job ${job.id}:`, err);
+    await logServerError({
+      severity: 'warning',
+      message: `GCal sync for job ${job.id} ran WITHOUT the assigned helper name (lookup failed): ${err instanceof Error ? err.message : String(err)}`,
+      context: { jobId: job.id },
+      businessId: job.business_id ?? null,
+    });
+    return [];
+  }
 }
 
 export default async function handler(req, res) {
@@ -103,13 +149,19 @@ export default async function handler(req, res) {
 
     // 4. Map Job to GCal Event
     const clientName = [job.clients.first_name, job.clients.last_name].filter(Boolean).join(' ');
-    const summary = `${job.service_name} - ${clientName}`;
+    const assigned = await loadAssignedWorkers(job);
+    const summary = `${job.service_name} - ${clientName}${assigned.length ? ` (${assigned.map((w) => w.name).join(', ')})` : ''}`;
 
     const descLines = [];
     if (job.service_name) descLines.push(`Service: ${job.service_name}`);
     if (clientName)       descLines.push(`Client: ${clientName}`);
     if (job.clients.phone) descLines.push(`Phone: ${formatPhone(job.clients.phone)}`);
     if (job.clients.email) descLines.push(`Email: ${job.clients.email}`);
+    for (const w of assigned) descLines.push(`${w.label}: ${w.name}`);
+    const svcLoc = job.service_location || null;
+    if (hasServiceAddress(svcLoc) && svcLoc.label) descLines.push(`Service location: ${svcLoc.label}`);
+    const onSite = serviceContactLine(svcLoc ? { contact_name: svcLoc.contact_name, contact_phone: svcLoc.contact_phone && formatPhone(svcLoc.contact_phone) } : null);
+    if (onSite) descLines.push(`On-site contact: ${onSite}`);
     if (job.job_notes)    descLines.push('', job.job_notes);
     descLines.push('', 'Synced from Supermom for Hire');
     const description = descLines.join('\n');
@@ -124,7 +176,8 @@ export default async function handler(req, res) {
 
     const event = {
       summary,
-      location: (() => { const { street, city, province, postal_code } = job.clients; return [street, city, province, postal_code].filter(Boolean).join(', ') || null; })(),
+      // The job's service location wins over the client's own address.
+      location: serviceLocationAddress(job.service_location) || (() => { const { street, city, province, postal_code } = job.clients; return [street, city, province, postal_code].filter(Boolean).join(', ') || null; })(),
       description,
       colorId: '4', // Flamingo
       status: 'confirmed', // also revives a previously deleted (cancelled) event

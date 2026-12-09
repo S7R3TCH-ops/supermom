@@ -21,7 +21,7 @@ import { getClientCreditBalance, applyCreditToJobs, moveCreditBackFromJob } from
 import { splitSurplusToJobs } from '../../lib/paymentPreview';
 import { setPendingNote, fetchClientById } from '../../data/clientsRepo';
 import { setJobNoteResolved } from '../../data/jobsRepo';
-import { isNoteOpen } from '../../lib/noteState';
+import { isNoteOpen, carryPreJobNote } from '../../lib/noteState';
 import { openInvoice } from '../../lib/openInvoice';
 import { useNavigate } from 'react-router-dom';
 
@@ -352,12 +352,14 @@ export default function PostJobSheet({ jobId, onClose }) {
       // fire in the same wrap-up, the existing same-source append rule
       // (clientsRepo.js setPendingNote) merges them into one note instead of
       // one clobbering the other (design doc §3.4, punch-list step 7c).
-      if (noteChoice === 'carry' && job?.job_notes?.trim() && job?.client_id) {
-        try {
-          await setPendingNote(job.client_id, job.job_notes.trim(), jobId);
-        } catch (e) {
-          console.warn('setPendingNote (pre-job note carry) failed (non-fatal — payment already recorded):', e);
-        }
+      if (noteChoice === 'carry') {
+        await carryPreJobNote({
+          clientId: job?.client_id,
+          noteText: job?.job_notes,
+          jobId,
+          setPendingNote,
+          setJobNoteResolved,
+        });
       }
 
       if (carryNoteForward && jobNotes.trim() && job?.client_id) {

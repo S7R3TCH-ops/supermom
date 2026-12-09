@@ -1511,7 +1511,7 @@ async function statlerTool(req, res, supabase) {
       const token = tokens[0];
       const { data, error } = await supabase
         .from('clients')
-        .select('id, first_name, last_name')
+        .select('id, first_name, last_name, company_name')
         .eq('business_id', businessId)
         .or(`first_name.ilike.%${token}%,last_name.ilike.%${token}%,company_name.ilike.%${token}%`);
       if (error) return res.status(500).json({ error: 'Failed to query clients' });
@@ -1521,7 +1521,7 @@ async function statlerTool(req, res, supabase) {
       const lastToken = tokens[tokens.length - 1];
       const { data, error } = await supabase
         .from('clients')
-        .select('id, first_name, last_name')
+        .select('id, first_name, last_name, company_name')
         .eq('business_id', businessId)
         .ilike('first_name', `${firstToken}%`)
         .ilike('last_name', `${lastToken}%`);
@@ -1535,7 +1535,7 @@ async function statlerTool(req, res, supabase) {
         if (orConditions) {
           const { data: fallbackData, error: fallbackError } = await supabase
             .from('clients')
-            .select('id, first_name, last_name')
+            .select('id, first_name, last_name, company_name')
             .eq('business_id', businessId)
             .or(orConditions);
           if (fallbackError) return res.status(500).json({ error: 'Failed to query clients' });
@@ -1600,7 +1600,10 @@ async function statlerTool(req, res, supabase) {
     const { error: updateErr } = await supabase.from('jobs').update({ payment_status: 'Paid' }).eq('id', job.id);
     if (updateErr) return res.status(500).json({ error: 'Failed to update job status' });
 
-    return res.status(200).json({ result: `Successfully marked most recent completed job (ID: ${job.id}) as Paid for ${client.first_name} ${client.last_name}.` });
+    const replyName = client.company_name?.trim()
+      || [client.first_name, client.last_name].filter(Boolean).join(' ').trim()
+      || clientName;
+    return res.status(200).json({ result: `Successfully marked most recent completed job (ID: ${job.id}) as Paid for ${replyName}.` });
   }
 
   return res.status(400).json({ error: `Unknown statler action: ${action}` });

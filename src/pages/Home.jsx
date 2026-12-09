@@ -23,6 +23,7 @@ import { usePushSubscription } from '../hooks/usePushSubscription';
 import { sameDay, getWeekRange, fmtTime12, dateBrief, fmtDuration, computeArrivalMs } from '../lib/dateUtils';
 import { computeJobTotal } from '../lib/financialMath';
 import { getWorkerLabel } from '../lib/labels';
+import { freshLiveDrives, addressSnapshot, anyAddressChanged } from '../lib/liveDrives';
 import OfflineMessage from '../components/ui/OfflineMessage';
 import JobCard from '../components/cards/JobCard';
 import Swipeable from '../components/ui/Swipeable';
@@ -424,6 +425,18 @@ export default function Home() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [todayJobs, loading]);
 
+  // A job already on today's list moved to a different address (edited elsewhere / on another
+  // device): refetch once so its live drive time is for the new place. Compares id -> address
+  // snapshots, so a job appearing, a status change or the clock ticking never triggers it.
+  const addrSnapshotRef = useRef(null);
+  const addrSig = todayJobs.map(j => `${j.id}|${j.address || ''}`).join(';');
+  useEffect(() => {
+    const prev = addrSnapshotRef.current;
+    addrSnapshotRef.current = addressSnapshot(todayJobs);
+    if (prev && locationFetchedRef.current && anyAddressChanged(prev, todayJobs)) fetchLocationDrives();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addrSig]);
+
   // Re-fetch GPS drives when a job enters its time window — no button needed.
   // Fires within 1 min of job start; assumes Sandra is at/near the job site.
   useEffect(() => {
@@ -434,7 +447,10 @@ export default function Home() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentWindowJobId]);
 
-  const [locationDrives, setLocationDrives] = useState({});
+  const [rawLocationDrives, setLocationDrives] = useState({});
+  // A live reading is only valid for the address it was computed for: if a job's address changes
+  // while Home is open, its entry is ignored (falls back to the stored chain) until a refetch.
+  const locationDrives = freshLiveDrives(rawLocationDrives, todayJobs); // cheap: a few jobs
   const pushSub = usePushSubscription();
   const [notifBannerDismissed, setNotifBannerDismissed] = useState(() =>
     localStorage.getItem('notif-banner-dismissed') === 'true'
@@ -545,6 +561,7 @@ export default function Home() {
           newDrives[job.id] = {
             duration: trafficDuration.text,
             durationValue: trafficDuration.value,
+            address: job.address,
           };
         }
       });
@@ -1015,12 +1032,6 @@ export default function Home() {
                               <div style={{ fontSize: 13, fontWeight: 700, color: DEEP_ROSE, textTransform: 'uppercase', letterSpacing: '0.5px', marginTop: 3 }}>
                                 {next.service_name}
                               </div>
-                              {next.notes && (
-                                <NoteCallout
-                                  T={T} text={next.notes} compact
-                                  status={isNoteOpen(next.raw) ? 'open' : isNoteDone(next.raw) ? 'done' : null}
-                                />
-                              )}
                               {next.worker_name && (
                                 <div style={{ fontSize: 11, color: T.inkMuted, marginTop: 3 }}>{getWorkerLabel(business, next.assignee_type)}: {next.worker_name}</div>
                               )}
@@ -1041,6 +1052,14 @@ export default function Home() {
                               )}
                             </div>
                           </div>
+                          {next.notes && !isNoteDone(next.raw) && (
+                            <div style={{ marginBottom: 10, position: 'relative' }}>
+                              <NoteCallout
+                                T={T} text={next.notes} compact
+                                status={isNoteOpen(next.raw) ? 'open' : isNoteDone(next.raw) ? 'done' : null}
+                              />
+                            </div>
+                          )}
                         </>
                       );
                     })()}

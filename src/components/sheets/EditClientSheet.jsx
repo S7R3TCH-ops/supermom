@@ -11,6 +11,8 @@ import { useKeyboardFocus } from '../../hooks/useKeyboardFocus';
 import { RECURRENCE } from '../../data/services';
 import GrabBar from '../ui/GrabBar';
 import CompanyToggleFields from '../ui/CompanyToggleFields';
+import { normalizeSavedLocations } from '../../lib/serviceLocation';
+import { normalizeLocationPhone } from '../../lib/serviceLocationPhone';
 import { normalizePhone, formatPhone } from '../../lib/phone';
 import { triggerHaptic } from '../../lib/haptics';
 
@@ -62,6 +64,9 @@ export default function EditClientSheet({ clientId, onClose }) {
   const [comms, setComms] = useState('');
   const [personal, setPersonal] = useState('');
   const [rawAiContext, setRawAiContext] = useState({});
+  // Saved service locations (v0.13.126): extra places this client is served at.
+  const [places, setPlaces] = useState([]);
+  const [origPlaces, setOrigPlaces] = useState('[]');
 
   useEffect(() => {
     fetchClientById(clientId)
@@ -89,6 +94,9 @@ export default function EditClientSheet({ clientId, onClose }) {
         setComms(raw.ai_context?.comms || '');
         setPersonal(raw.ai_context?.personal || '');
         setRawAiContext(raw.ai_context || {});
+        const saved = normalizeSavedLocations(raw.service_locations);
+        setPlaces(saved);
+        setOrigPlaces(JSON.stringify(saved));
       })
       .catch(e => setErr(e.message))
       .finally(() => setLoading(false));
@@ -108,6 +116,8 @@ export default function EditClientSheet({ clientId, onClose }) {
   async function handleSave() {
     if (isCompany ? !company.trim() : !first.trim()) { setErr(isCompany ? 'Company name is required' : 'First name is required'); return; }
     setBusy(true); setErr('');
+    // Saved places keep their on-site phone as E.164, like every other phone in the app.
+    const savedPlacesForSave = normalizeSavedLocations(places.map(normalizeLocationPhone));
     try {
       await updateClient(clientId, {
         first_name: first.trim(),
@@ -119,6 +129,8 @@ export default function EditClientSheet({ clientId, onClose }) {
         street: street.trim() || null,
         city: city.trim() || null,
         postal_code: postalCode.trim().toUpperCase() || null,
+        // Only sent when changed, so an unrelated client edit never touches the column.
+        ...(JSON.stringify(savedPlacesForSave) !== origPlaces ? { service_locations: savedPlacesForSave } : {}),
         status,
         notes: notes.trim() || null,
         tags,
@@ -280,6 +292,37 @@ export default function EditClientSheet({ clientId, onClose }) {
             <div>
               <label style={labelStyle}>Postal code</label>
               <input className="sm-input" style={inputStyle} value={postalCode} onChange={e => setPostalCode(e.target.value)} placeholder="A1A 1A1" />
+            </div>
+
+            {/* Other places we serve this client (service locations) */}
+            <div style={{ gridColumn: '1 / -1' }}>
+              <label style={labelStyle}>Other service locations</label>
+              <div style={{ fontSize: 11, color: T.inkMuted, marginBottom: 8 }}>
+                Places other than the address above, each with an optional on-site contact. Pick one when booking a job.
+              </div>
+              {places.map((pl, i) => {
+                const upd = (k, v) => setPlaces(list => list.map((x, j) => j === i ? { ...x, [k]: v } : x));
+                return (
+                  <div key={pl.id || i} style={{ border: `1px solid ${T.cardBorder}`, borderRadius: 10, padding: 10, marginBottom: 8, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                    <input className="sm-input" style={{ ...inputStyle, gridColumn: '1 / -1' }} value={pl.label || ''} onChange={e => upd('label', e.target.value)} placeholder="Name, e.g. Mom's house" aria-label="Location name" />
+                    <input className="sm-input" style={{ ...inputStyle, gridColumn: '1 / -1' }} value={pl.street || ''} onChange={e => upd('street', e.target.value)} placeholder="Street address" aria-label="Location street" />
+                    <input className="sm-input" style={inputStyle} value={pl.unit || ''} onChange={e => upd('unit', e.target.value)} placeholder="Unit / apt" aria-label="Location unit" />
+                    <input className="sm-input" style={inputStyle} value={pl.city || ''} onChange={e => upd('city', e.target.value)} placeholder="City" aria-label="Location city" />
+                    <input className="sm-input" style={inputStyle} value={pl.province || ''} onChange={e => upd('province', e.target.value)} placeholder="Province" aria-label="Location province" />
+                    <input className="sm-input" style={inputStyle} value={pl.postal_code || ''} onChange={e => upd('postal_code', e.target.value)} placeholder="Postal code" aria-label="Location postal code" />
+                    <input className="sm-input" style={inputStyle} value={pl.contact_name || ''} onChange={e => upd('contact_name', e.target.value)} placeholder="On-site contact" aria-label="Location contact name" />
+                    <input className="sm-input" style={inputStyle} type="tel" value={pl.contact_phone || ''} onChange={e => upd('contact_phone', e.target.value)} placeholder="Contact phone" aria-label="Location contact phone" />
+                    <button type="button" aria-label={`Remove ${pl.label || pl.street || 'this location'}`} onClick={() => setPlaces(list => list.filter((_, j) => j !== i))}
+                      style={{ gridColumn: '1 / -1', background: 'none', border: 'none', color: T.inkMuted, fontSize: 13, cursor: 'pointer', textAlign: 'left', padding: '2px 0', minHeight: 44, fontFamily: T.font }}>
+                      Remove this location
+                    </button>
+                  </div>
+                );
+              })}
+              <button type="button" onClick={() => setPlaces(list => [...list, { id: crypto.randomUUID(), label: '', street: '', city: '', province: '', postal_code: '' }])}
+                style={{ background: 'none', border: 'none', color: T.pink, fontSize: 13, fontWeight: 600, cursor: 'pointer', padding: '4px 0', minHeight: 44, fontFamily: T.font }}>
+                + Add a location
+              </button>
             </div>
 
             {/* Status */}

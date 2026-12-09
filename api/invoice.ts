@@ -4,8 +4,9 @@ import { buildInvoicePdfBuffer } from './_lib/invoicePdf.js';
 import { requireUser, canAccessBusiness } from './_lib/authGuard.js';
 import { decorateInvoiceWithBalances } from '../src/lib/invoiceBalances.js';
 import { logServerError } from './_lib/errorLog.js';
-import { APP_ORIGIN, invoiceViewUrl, normalizeRecipient, domainCanReceiveMail, safeAttachmentName, safeDisplayName, stripControl, buildInvoiceEmailText, formatServiceDates } from './_lib/invoiceEmail.js';
+import { APP_ORIGIN, invoiceViewUrl, normalizeRecipient, domainCanReceiveMail, safeAttachmentName, safeDisplayName, stripControl, buildInvoiceEmailText, formatServiceDate, formatServiceDates } from './_lib/invoiceEmail.js';
 import { isPeriodInvoice, monthLabel, invoiceFileLabel } from '../src/lib/periodInvoice.js';
+import { redactInvoiceServiceLocations } from '../src/lib/serviceLocation.js';
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -16,11 +17,12 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
-function brandedEmailHtml({ clientName, bizName, bizEmail, invoiceNumber, isReceipt, viewUrl, service }) {
+export function brandedEmailHtml({ clientName, bizName, bizEmail, invoiceNumber, isReceipt, viewUrl, service, dueDate = null }) {
   clientName   = escapeHtml(clientName);
   bizName      = escapeHtml(bizName);
   bizEmail     = escapeHtml(bizEmail);
   invoiceNumber = escapeHtml(invoiceNumber);
+  const dueText = !isReceipt && dueDate ? formatServiceDate(dueDate) : null;
   const pink  = '#FC4693';
   const cream = '#FFF9F5';
   const docLabel = isReceipt ? 'Receipt' : 'Invoice';
@@ -61,6 +63,7 @@ function brandedEmailHtml({ clientName, bizName, bizEmail, invoiceNumber, isRece
             <div style="font-size:18px;font-weight:600;color:#1a1a1a;">#${invoiceNumber}</div>
             ${service ? `<div style="font-size:10px;font-weight:700;color:#aaa;letter-spacing:1px;text-transform:uppercase;margin:14px 0 4px;">${escapeHtml(service.label)}</div>
             <div style="font-size:15px;font-weight:600;color:#1a1a1a;">${escapeHtml(service.text)}</div>` : ''}
+            ${dueText ? `<div style="font-size:13px;font-weight:600;color:#555;margin-top:8px;">Due: ${escapeHtml(dueText)}</div>` : ''}
           </div>
 
           ${isReceipt ? `
@@ -108,7 +111,7 @@ async function handleDownload(req, res) {
   const sb = makeSupabase();
   const { data: invoice, error } = await sb
     .from('invoices')
-    .select('*, clients(id, first_name, last_name, company_name, unit_number, street, city, province, postal_code, phone, email), businesses(id, name, address, city, province, postal_code, phone, email, hst_number, logo_url, hourly_rate, hst_rate, tax_enabled), invoice_jobs(job_id, jobs(id, scheduled_date, scheduled_time, service_name, pricing_type, actual_duration, estimated_hours, flat_rate, subtotal, additional_costs_json, additional_cost, additional_cost_notes, tax_enabled, hst_amount, job_status))')
+    .select('*, clients(id, first_name, last_name, company_name, unit_number, street, city, province, postal_code, phone, email), businesses(id, name, address, city, province, postal_code, phone, email, hst_number, logo_url, hourly_rate, hst_rate, tax_enabled), invoice_jobs(job_id, jobs(id, scheduled_date, scheduled_time, service_name, pricing_type, actual_duration, estimated_hours, flat_rate, subtotal, additional_costs_json, additional_cost, additional_cost_notes, tax_enabled, hst_amount, job_status, service_location))')
     .eq('id', id)
     .single();
 
@@ -144,7 +147,7 @@ async function handleJsonRead(req, res) {
   const sb = makeSupabase();
   const { data: invoice, error } = await sb
     .from('invoices')
-    .select('*, clients(id, first_name, last_name, company_name, unit_number, street, city, province, postal_code, phone, email), businesses(id, name, address, city, province, postal_code, phone, email, hst_number, logo_url, hourly_rate, hst_rate, tax_enabled), invoice_jobs(job_id, jobs(id, scheduled_date, scheduled_time, service_name, pricing_type, actual_duration, estimated_hours, flat_rate, subtotal, additional_costs_json, additional_cost, additional_cost_notes, tax_enabled, hst_amount, job_status, invoice_sent_at, receipt_sent_at))')
+    .select('*, clients(id, first_name, last_name, company_name, unit_number, street, city, province, postal_code, phone, email), businesses(id, name, address, city, province, postal_code, phone, email, hst_number, logo_url, hourly_rate, hst_rate, tax_enabled), invoice_jobs(job_id, jobs(id, scheduled_date, scheduled_time, service_name, pricing_type, actual_duration, estimated_hours, flat_rate, subtotal, additional_costs_json, additional_cost, additional_cost_notes, tax_enabled, hst_amount, job_status, service_location, invoice_sent_at, receipt_sent_at))')
     .eq('id', id)
     .single();
   if (error || !invoice) return res.status(404).json({ error: 'Invoice not found' });
@@ -152,7 +155,9 @@ async function handleJsonRead(req, res) {
   try {
     const decorated = await decorateInvoiceWithBalances(sb, invoice);
     res.setHeader('Cache-Control', 'no-store');
-    return res.status(200).json(decorated);
+    // Public + unauthenticated: never send a job's on-site contact / private label, and send
+    // addresses only when this invoice's tick is on. `has_service_address` keeps the owner's tick.
+    return res.status(200).json(redactInvoiceServiceLocations(decorated));
   } catch (err) {
     console.error('[invoice/json] decoration failed:', err);
     return res.status(500).json({ error: 'Failed to load invoice' });
@@ -181,7 +186,7 @@ async function handleEmail(req, res) {
 
   const { data: invoiceData } = await sb
     .from('invoices')
-    .select('*, clients(id, first_name, last_name, company_name, unit_number, street, city, province, postal_code, phone, email), businesses(id, name, address, city, province, postal_code, phone, email, hst_number, logo_url, hourly_rate, hst_rate, tax_enabled), invoice_jobs(job_id, jobs(id, scheduled_date, scheduled_time, service_name, pricing_type, actual_duration, estimated_hours, flat_rate, subtotal, additional_costs_json, additional_cost, additional_cost_notes, tax_enabled, hst_amount, job_status))')
+    .select('*, clients(id, first_name, last_name, company_name, unit_number, street, city, province, postal_code, phone, email), businesses(id, name, address, city, province, postal_code, phone, email, hst_number, logo_url, hourly_rate, hst_rate, tax_enabled), invoice_jobs(job_id, jobs(id, scheduled_date, scheduled_time, service_name, pricing_type, actual_duration, estimated_hours, flat_rate, subtotal, additional_costs_json, additional_cost, additional_cost_notes, tax_enabled, hst_amount, job_status, service_location))')
     .eq('id', invoiceId)
     .single();
   if (!invoiceData) return res.status(404).json({ error: 'Invoice not found' });
@@ -253,7 +258,7 @@ async function handleEmail(req, res) {
       bcc: gmailUser,
       subject: `${docLabel} #${stripControl(invoiceNumber)}${service ? ` (${service.text})` : ''} from ${safeDisplayName(bizName)}`,
       text: buildInvoiceEmailText({ clientName, bizName, bizEmail, invoiceNumber, isReceipt, viewUrl, service, dueDate: periodInvoice ? invoiceData.due_date : null }),
-      html: brandedEmailHtml({ clientName, bizName, bizEmail, invoiceNumber, isReceipt, viewUrl, service }),
+      html: brandedEmailHtml({ clientName, bizName, bizEmail, invoiceNumber, isReceipt, viewUrl, service, dueDate: periodInvoice ? invoiceData.due_date : null }),
       attachments: pdfBuffer ? [{
         filename: safeAttachmentName(clientLastName, docLabel, invoiceNumber),
         content: pdfBuffer,

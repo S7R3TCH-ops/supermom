@@ -11,6 +11,8 @@ import { MONEY_FIELDS } from '../lib/jobDraftPolicy';
 import { composeTorontoISO as _composeTorontoISO } from '../lib/dateUtils';
 import { billingClientId, isBilledElsewhere, billedToFilter, servedOrBilledFilter, normalizeBillTo, billToChangeBlocker } from '../lib/billTo';
 import { monthLabel } from '../lib/periodInvoice';
+import { normalizeServiceLocation, serviceLocationAddress } from '../lib/serviceLocation';
+import { normalizeLocationPhone } from '../lib/serviceLocationPhone';
 import { setJobWorkers, markJobWorkerPaid, fetchJobWorkers, fetchJobWorkersForJobs } from './jobWorkersRepo';
 import { getClientCreditBalance, getJobIssuedCredit, applyCredit, issueCredit, moveCreditBackFromJob } from './creditsRepo';
 import { logClientError } from '../lib/errorTracking';
@@ -32,7 +34,7 @@ const SELECT_LIST = [
   'additional_cost', 'additional_cost_notes', 'additional_costs_json', 'total_amount',
   'job_status', 'payment_status', 'payment_method', 'job_notes', 'completion_notes', 'photo_links',
   'calendar_event_id', 'ai_context', 'deleted_at', 'notes_resolved_at',
-  'distance_to_km', 'distance_home_km',
+  'distance_to_km', 'distance_home_km', 'service_location',
 ].join(', ');
 
 export async function fetchActiveJobs() {
@@ -408,6 +410,14 @@ export async function updateJob(id, patch, seriesAction = 'this') {
     if (aiContextPatch) {
       jobPatch.ai_context = { ...(tj.ai_context || {}), ...aiContextPatch };
     }
+    // A moved service address invalidates this visit's cached drive time to it. drive_to* are
+    // per-visit keys that never propagate, so each target is stripped here (the edited visit
+    // included). Unchanged address: keep the cache (a recompute is a paid Maps call).
+    if ('service_location' in seriesPatchBase
+      && serviceLocationAddress(seriesPatchBase.service_location) !== serviceLocationAddress(tj.service_location)) {
+      const { drive_to: _d, drive_to_live: _dl, ...rest } = jobPatch.ai_context ?? tj.ai_context ?? {};
+      jobPatch.ai_context = rest;
+    }
     const { data: updated, error: upErr } = await supabase
       .from('jobs')
       .update(jobPatch)
@@ -427,8 +437,12 @@ export async function updateJob(id, patch, seriesAction = 'this') {
       : setJobWorkers(j.id, businessId, [])));
   }
 
-  // Sync affected jobs (limited to avoid blast)
-  await Promise.allSettled(data.slice(0, 5).map(j => triggerGCalSync(j.id, 'upsert')));
+  // Sync every affected visit, in date order. The first batch is awaited (the next visit
+  // is what Sandra looks at); the rest continue in the background so the UI isn't held.
+  // triggerGCalSync never throws; the .catch is a belt-and-braces guard on the chain.
+  const { first: gcalFirst, tail: gcalTail } = syncJobsToGCal(data);
+  gcalTail.catch(e => logClientError(e, { source: 'updateJob:series:gcal-tail' }));
+  await gcalFirst;
 
   // Update the template itself if 'all'
   if (seriesAction === 'all') {
@@ -896,11 +910,24 @@ export async function revertJobToPreCompletion(id) {
   // text no longer exists anywhere but the client row. Clear it (scoped to
   // this exact job) rather than leave it dangling to resurface stale on the
   // client's next new job.
-  const { error: noteErr } = await supabase.from('clients')
+  const { data: clearedNotes, error: noteErr } = await supabase.from('clients')
     .update({ pending_note: null, pending_note_source_job_id: null })
     .eq('business_id', businessId)
-    .eq('pending_note_source_job_id', id);
+    .eq('pending_note_source_job_id', id)
+    .select('id');
   if (noteErr) throw noteErr;
+
+  // "Carry to next job" also marked this job's own note resolved. The carried copy was just
+  // cleared, so reopen the original or the note would be neither carried nor open. Only when
+  // a carried note really was cleared: if the user ticked Done, or the next booking already
+  // consumed the note, notes_resolved_at stays as it is.
+  if ((clearedNotes ?? []).length > 0) {
+    const { error: reopenErr } = await supabase.from('jobs')
+      .update({ notes_resolved_at: null })
+      .eq('id', id)
+      .eq('business_id', businessId);
+    if (reopenErr) throw reopenErr;
+  }
 
   return { unwoundJobIds };
 }
@@ -1254,6 +1281,21 @@ function triggerLearningEnrichment(clientId) {
     .catch(err => console.error('Learning enrichment error:', err));
 }
 
+// Upserts the given jobs to Google Calendar in date order, GCAL_BATCH at a time (each call is a
+// Vercel function + Google round trip, so they are not all fired at once). `first` settles when
+// the first batch is done; `tail` when every batch is. Neither ever rejects on a sync failure
+// (triggerGCalSync logs it), so callers can await `first` and let `tail` run on.
+const GCAL_BATCH = 4;
+function syncJobsToGCal(jobs) {
+  const ordered = [...jobs].sort((a, b) => String(a.scheduled_date ?? '').localeCompare(String(b.scheduled_date ?? '')));
+  const batches = [];
+  for (let i = 0; i < ordered.length; i += GCAL_BATCH) batches.push(ordered.slice(i, i + GCAL_BATCH));
+  const run = (batch) => Promise.allSettled(batch.map(j => triggerGCalSync(j.id, 'upsert')));
+  const first = batches.length ? run(batches[0]) : Promise.resolve();
+  const tail = first.then(async () => { for (const batch of batches.slice(1)) await run(batch); });
+  return { first, tail };
+}
+
 async function triggerGCalSync(jobId, action = 'upsert') {
   try {
     const res = await fetch('/api/sync/gcal', {
@@ -1293,6 +1335,11 @@ function normalizeJobPayload(payload) {
   // Bill To: '' (picker cleared) or same-as-client is stored as NULL.
   if ('bill_to_client_id' in clean) {
     clean.bill_to_client_id = normalizeBillTo(clean.bill_to_client_id, clean.client_id);
+  }
+
+  // Service location: empty / whitespace-only is stored as NULL (client's own address).
+  if ('service_location' in clean) {
+    clean.service_location = normalizeServiceLocation(normalizeLocationPhone(clean.service_location));
   }
 
   // 2. Ensure numbers are numbers

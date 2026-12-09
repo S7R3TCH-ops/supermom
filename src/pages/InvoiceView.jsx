@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { formatPhone } from '../lib/phone';
-import { fetchInvoiceById, settleInvoiceOutstanding, voidInvoiceSettlement, addJobsToInvoice, LAST_ROUND_WINDOW_MS } from '../data/invoicesRepo';
+import { fetchInvoiceById, setInvoiceShowServiceAddress, settleInvoiceOutstanding, voidInvoiceSettlement, addJobsToInvoice, LAST_ROUND_WINDOW_MS } from '../data/invoicesRepo';
 import { computeJobFinancials } from '../lib/financialMath';
 import { getJobPaymentBadge, describeJobCalc } from '../lib/invoiceBalances';
 import { allocatePayment, parsePaymentAmount } from '../lib/paymentWaterfall';
@@ -13,6 +13,7 @@ import { notifyDataChanged } from '../data/useData';
 import { logClientError } from '../lib/errorTracking';
 import { resolveEmailFailureOutcome, latestSentStamps } from '../lib/invoiceEmailOutcome';
 import { isStandalonePwa, fetchPdfFile, canShareFile, shareFile } from '../lib/pdfShare';
+import { invoiceServiceLocations } from '../lib/serviceLocation';
 import { isPeriodInvoice, buildPeriodLine, invoiceIssuedTo, invoiceFileLabel, monthLabel } from '../lib/periodInvoice';
 
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -66,6 +67,8 @@ export default function InvoiceView() {
   const settlingRef = useRef(false);
   const addingRef   = useRef(false);
   const emailTimerRef = useRef(null);
+  const [svcBusy, setSvcBusy] = useState(false);
+  const [svcErr, setSvcErr] = useState('');
   const [pdfBusy, setPdfBusy] = useState(false);     // standalone PWA only: fetching the PDF
   const [pdfFile, setPdfFile] = useState(null);      // fetched File waiting for a fresh tap to share
   const [pdfError, setPdfError] = useState(false);
@@ -147,6 +150,7 @@ export default function InvoiceView() {
     .sort((a, b) => new Date(a.scheduled_date) - new Date(b.scheduled_date));
   const jobByIdMap     = Object.fromEntries(allInvoiceJobs.map(j => [j.id, j]));
   const isReceipt      = !!invoice.isPaidInFull;
+  const serviceLocs    = invoiceServiceLocations(invoice);
   // Company period invoice: ONE combined line (service + month, dates of service underneath).
   // Mirrors api/_lib/invoicePdf.ts - keep both in sync.
   const period         = isPeriodInvoice(invoice) ? buildPeriodLine({ periodStart: invoice.period_start, jobs: allInvoiceJobs, business: biz }) : null;
@@ -280,6 +284,23 @@ export default function InvoiceView() {
       setTimeout(() => setSettleState('idle'), 4000);
     } finally {
       settlingRef.current = false;
+    }
+  }
+
+  // Per-invoice switch: whether the service address prints on the invoice/receipt (default off).
+  // It lives on the invoice row, so the page, the PDF download and the emailed PDF all follow it.
+  async function handleToggleServiceAddress(next) {
+    setSvcBusy(true); setSvcErr('');
+    // A PDF fetched before the tick changed would still carry the old address: drop it.
+    setPdfFile(null); setPdfError(false);
+    try {
+      await setInvoiceShowServiceAddress(id, next);
+      await reload({ keepSelections: true });
+    } catch (e) {
+      console.error('Service address toggle error:', e);
+      setSvcErr(e.message || 'Could not change that');
+    } finally {
+      setSvcBusy(false);
     }
   }
 
@@ -489,6 +510,20 @@ export default function InvoiceView() {
               ✓ Receipt sent {new Date(receiptSentAt).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' })}
             </div>
           )}
+          {/* has_service_address: the public read strips locations, so the server says whether one exists. */}
+          {isOwner && invoice.has_service_address && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, fontSize: 12, color: 'var(--ink-muted)', fontWeight: 600, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={!!invoice.show_service_address}
+                disabled={svcBusy || pdfBusy || emailState === 'sending'}
+                onChange={e => handleToggleServiceAddress(e.target.checked)}
+                style={{ width: 22, height: 22, flexShrink: 0, accentColor: '#FC4693' }}
+              />
+              Show service address on this {docLabel.toLowerCase()}
+            </label>
+          )}
+          {svcErr && <div style={{ fontSize: 11, color: '#B91C1C' }}>{svcErr}</div>}
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <button
@@ -503,7 +538,7 @@ export default function InvoiceView() {
           </button>
           {isOwner && <button
             onClick={handleEmail}
-            disabled={!client.email || emailState === 'sending' || emailState === 'sent'}
+            disabled={!client.email || svcBusy || emailState === 'sending' || emailState === 'sent'}
             style={{
               background: emailState === 'sent' ? '#16A34A' : 'white',
               color: emailState === 'sent' ? 'white' : emailState === 'unsure' ? '#B45309' : client.email ? 'var(--pink)' : '#bbb',
@@ -511,7 +546,7 @@ export default function InvoiceView() {
               padding: '8px 14px', borderRadius: 8, fontSize: 13, fontWeight: 700,
               // 'unsure' label is long: let it wrap instead of blowing out the toolbar
               ...(emailState === 'unsure' || (emailState === 'error' && emailNote) ? { maxWidth: 240, whiteSpace: 'normal', textAlign: 'left', lineHeight: 1.3 } : {}),
-              cursor: client.email && ['idle', 'error', 'unsure'].includes(emailState) ? 'pointer' : 'not-allowed',
+              cursor: client.email && !svcBusy && ['idle', 'error', 'unsure'].includes(emailState) ? 'pointer' : 'not-allowed',
               transition: 'all 0.2s',
             }}
           >
@@ -520,12 +555,12 @@ export default function InvoiceView() {
           {standalone ? (
             <button
               onClick={handleDownloadPdf}
-              disabled={pdfBusy}
+              disabled={pdfBusy || svcBusy}
               style={{
                 background: 'var(--pink)', color: 'white', border: 'none', textDecoration: 'none',
                 padding: '8px 14px', borderRadius: 8, fontSize: 13, fontWeight: 700,
-                cursor: pdfBusy ? 'not-allowed' : 'pointer', boxShadow: '0 4px 12px rgba(233,30,106,0.2)',
-                display: 'inline-block', opacity: pdfBusy ? 0.7 : 1,
+                cursor: pdfBusy || svcBusy ? 'not-allowed' : 'pointer', boxShadow: '0 4px 12px rgba(233,30,106,0.2)',
+                display: 'inline-block', opacity: pdfBusy || svcBusy ? 0.7 : 1,
               }}
             >
               {pdfBusy ? 'Preparing…' : readyFile ? 'Ready — tap to share' : 'Download PDF'}
@@ -534,17 +569,20 @@ export default function InvoiceView() {
             <a
               href={`/api/invoice?id=${id}`}
               download
+              aria-disabled={svcBusy || undefined}
+              onClick={svcBusy ? e => e.preventDefault() : undefined}
               style={{
                 background: 'var(--pink)', color: 'white', textDecoration: 'none',
                 padding: '8px 14px', borderRadius: 8, fontSize: 13, fontWeight: 700,
-                cursor: 'pointer', boxShadow: '0 4px 12px rgba(233,30,106,0.2)',
-                display: 'inline-block',
+                cursor: svcBusy ? 'not-allowed' : 'pointer', boxShadow: '0 4px 12px rgba(233,30,106,0.2)',
+                display: 'inline-block', opacity: svcBusy ? 0.7 : 1, pointerEvents: svcBusy ? 'none' : undefined,
               }}
             >
               Download PDF
             </a>
           )}
           <button
+            disabled={svcBusy}
             onClick={() => {
               const prev = document.title;
               document.title = `${invoiceFileLabel(client)}_${docLabel}_${invoice.invoice_number || docLabel}`;
@@ -554,7 +592,7 @@ export default function InvoiceView() {
             style={{
               background: 'white', color: 'var(--ink-muted)', border: '1.5px solid #ddd',
               padding: '8px 14px', borderRadius: 8, fontSize: 13, fontWeight: 700,
-              cursor: 'pointer',
+              cursor: svcBusy ? 'not-allowed' : 'pointer', opacity: svcBusy ? 0.7 : 1,
             }}
           >
             Print
@@ -788,6 +826,14 @@ export default function InvoiceView() {
             </div>
           </div>
         </div>
+
+        {/* Service location (only when switched on for this invoice) - mirrors api/_lib/invoicePdf.ts */}
+        {serviceLocs.length > 0 && (
+          <div style={{ marginBottom: 14 }}>
+            <div style={LABEL}>Service location</div>
+            {serviceLocs.map((line, i) => <div key={i} style={{ color: '#555' }}>{line}</div>)}
+          </div>
+        )}
 
         {/* Line items — scrollable on mobile */}
         <div className="table-wrap">

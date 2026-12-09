@@ -4,6 +4,7 @@ import {
   APP_ORIGIN, invoiceViewUrl, normalizeRecipient, safeAttachmentName, safeDisplayName,
   buildInvoiceEmailText, domainCanReceiveMail, stripControl, formatServiceDates,
 } from './invoiceEmail.js';
+import { brandedEmailHtml } from '../invoice.ts';
 
 describe('normalizeRecipient', () => {
   it('trims and lowercases a good address', () => {
@@ -91,6 +92,20 @@ describe('period (company) invoice email text', () => {
     const src = readFileSync(new URL('../invoice.ts', import.meta.url), 'utf8');
     expect(src.match(/company_name, unit_number/g)).toHaveLength(3);
     expect(src).toContain('isPeriodInvoice(invoiceData)');
+  });
+  it('HTML part prints Due date for period invoices, omits it when absent, and never prints it on receipts', () => {
+    const base = { clientName: 'Sam', bizName: 'B', bizEmail: 'b@example.com', invoiceNumber: '2026-075', viewUrl: 'https://app.supermomforhire.com/i/x' };
+    const withDue = brandedEmailHtml({ ...base, isReceipt: false, service: { label: 'Period', text: 'October 2026' }, dueDate: '2026-11-16' });
+    expect(withDue).toContain('Period');
+    expect(withDue).toContain('October 2026');
+    expect(withDue).toContain('Due: November 16, 2026');
+
+    const withoutDue = brandedEmailHtml({ ...base, isReceipt: false, service: { label: 'Period', text: 'October 2026' }, dueDate: null });
+    expect(withoutDue).toContain('October 2026');
+    expect(withoutDue).not.toContain('Due:');
+
+    const receiptHtml = brandedEmailHtml({ ...base, isReceipt: true, service: { label: 'Period', text: 'October 2026' }, dueDate: '2026-11-16' });
+    expect(receiptHtml).not.toContain('Due:');
   });
 });
 

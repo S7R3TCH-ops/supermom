@@ -22,12 +22,15 @@ function parseCookies(header) {
 /** Re-checked here because access can change between starting and finishing the flow. */
 async function stillAllowed(userId, businessId) {
   const { data, error } = await supabase.auth.admin.getUserById(userId);
-  if (error || !data?.user) return false;
-  const { data: profile } = await supabase
+  // A failed lookup is not a "no": throw so the caller asks them to try again.
+  if (error && error.status !== 404) throw error;
+  if (!data?.user) return false;
+  const { data: profile, error: profileError } = await supabase
     .from('users')
     .select('business_id, role')
     .eq('id', userId)
     .single();
+  if (profileError && profileError.code !== 'PGRST116') throw profileError; // PGRST116 = no row
   if (!profile) return false;
   return canConnectCalendar(
     { businessId: profile.business_id, role: profile.role, isAdmin: profile.role === 'admin' },

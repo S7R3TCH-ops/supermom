@@ -6,6 +6,7 @@ let authUsers; // ids that exist in auth
 let upserts;
 let upsertError;
 let tokens;
+let lookupError; // simulates the auth service being down
 const getToken = vi.fn(async () => ({ tokens }));
 
 vi.mock('googleapis', () => ({
@@ -32,15 +33,18 @@ vi.mock('@supabase/supabase-js', () => ({
           : { data: { user: null }, error: { message: 'bad jwt' } };
       },
       admin: {
-        getUserById: async (id) => (authUsers.has(id)
-          ? { data: { user: { id } }, error: null }
-          : { data: { user: null }, error: { message: 'not found' } }),
+        getUserById: async (id) => {
+          if (lookupError) return { data: { user: null }, error: lookupError };
+          return authUsers.has(id)
+            ? { data: { user: { id } }, error: null }
+            : { data: { user: null }, error: { message: 'not found', status: 404 } };
+        },
       },
     },
     from: (table) => ({
       select: () => ({
         eq: (_c, id) => ({
-          single: async () => ({ data: profiles[id] ?? null, error: profiles[id] ? null : { message: 'none' } }),
+          single: async () => ({ data: profiles[id] ?? null, error: profiles[id] ? null : { message: 'none', code: 'PGRST116' } }),
         }),
       }),
       upsert: async (row, opts) => {
@@ -69,10 +73,10 @@ function mockRes() {
   return { res, out };
 }
 
-async function callLogin({ method = 'POST', user, token, body = { business_id: BIZ_A }, query = {} } = {}) {
+async function callLogin({ method = 'POST', user, token, body = { business_id: BIZ_A }, query = {}, host } = {}) {
   const { res, out } = mockRes();
   const bearer = token ?? (user && `tok-${user}`);
-  await login({ method, query, body, headers: bearer ? { authorization: `Bearer ${bearer}` } : {} }, res);
+  await login({ method, query, body, headers: { ...(host ? { host } : {}), ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) } }, res);
   return out;
 }
 
@@ -113,6 +117,7 @@ beforeEach(() => {
   getToken.mockClear();
   upserts = [];
   upsertError = null;
+  lookupError = null;
   tokens = { refresh_token: 'refresh-1' };
   profiles = {
     'owner-a': { business_id: BIZ_A, role: 'owner' },
@@ -160,6 +165,14 @@ describe('google login', () => {
     const out = await callLogin({ method: 'GET', user: 'owner-a', query: { business_id: BIZ_A } });
     expect(decodeURIComponent(out.location)).toMatch(/^\/settings\?error=.*reopen the app/);
     expect(out.headers['set-cookie']).toBeUndefined();
+  });
+
+  it('refuses an address Google would not return to, and accepts the app address', async () => {
+    const out = await callLogin({ user: 'owner-a', host: 'preview.test' });
+    expect(out.code).toBe(400);
+    expect(out.body.error).toMatch(/app.test/);
+    expect(out.headers['set-cookie']).toBeUndefined();
+    expect((await callLogin({ user: 'owner-a', host: 'app.test' })).code).toBe(200);
   });
 
   it('refuses to start when the signing secret is missing', async () => {
@@ -217,6 +230,28 @@ describe('google callback', () => {
       '.', '', undefined, [state, state],
     ];
     for (const s of bad) expectRejected(await callCallback({ state: s, nonce }));
+  });
+
+  // Only the signature stops these: the named user passes the permission re-check.
+  it('refuses a state rewritten to name a user who would be allowed', async () => {
+    const { state, nonce } = await begin();
+    const sig = state.split('.')[1];
+    const exp = Math.floor(Date.now() / 1000) + 300;
+    for (const claim of [
+      { nonce, business_id: BIZ_B, user_id: 'super-admin', exp },
+      { nonce, business_id: BIZ_A, user_id: 'owner-a', exp },
+    ]) {
+      const payload = encode(claim);
+      const unlabelled = crypto.createHmac('sha256', 'client-secret').update(payload).digest('base64url');
+      expectRejected(await callCallback({ state: `${payload}.${sig}`, nonce }), /expired/);
+      expectRejected(await callCallback({ state: `${payload}.${unlabelled}`, nonce }), /expired/);
+    }
+  });
+
+  it('asks to try again, rather than naming the role, when the lookup fails', async () => {
+    const carried = await begin();
+    lookupError = { message: 'unavailable', status: 503 };
+    expectRejected(await callCallback(carried), /try again/);
   });
 
   it('refuses a state signed under another secret, or when the secret is missing', async () => {

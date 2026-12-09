@@ -90,6 +90,7 @@ export default function Settings() {
   const [gcalBusy, setGcalBusy] = useState(false);
   const gcalBusyRef = useRef(false);
   const gcalBusyTimer = useRef(null);
+  const mountedRef = useRef(true);
   const [showWorkers, setShowWorkers] = useState(false);
   const [resetConfirm, setResetConfirm] = useState(false);
 
@@ -142,14 +143,22 @@ export default function Settings() {
       const { data } = await supabase.from('integrations').select('sync_status').eq('business_id', businessId).eq('service_name', 'google_calendar').maybeSingle();
       if (data) {
         setGcalOn(true);
-        if (data.sync_status === 'token_expired') setGcalExpired(true);
+        setGcalExpired(data.sync_status === 'token_expired');
       }
     }
     checkIntegration();
 
+    // Google can open over the installed app and be closed there: this page never reloads,
+    // so read the connection again when it comes back into view.
+    const onVisible = () => { if (document.visibilityState === 'visible') checkIntegration(); };
+    document.addEventListener('visibilitychange', onVisible);
+
     const handleExpired = () => setGcalExpired(true);
     window.addEventListener('gcal-token-expired', handleExpired);
-    return () => window.removeEventListener('gcal-token-expired', handleExpired);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('gcal-token-expired', handleExpired);
+    };
   }, [user]);
 
   function setGcalConnecting(on) {
@@ -160,9 +169,11 @@ export default function Settings() {
 
   // Coming back from Google with the browser's back button restores this page as it was left.
   useEffect(() => {
+    mountedRef.current = true;
     const onPageShow = (e) => { if (e.persisted) setGcalConnecting(false); };
     window.addEventListener('pageshow', onPageShow);
     return () => {
+      mountedRef.current = false;
       window.removeEventListener('pageshow', onPageShow);
       clearTimeout(gcalBusyTimer.current);
     };
@@ -173,7 +184,9 @@ export default function Settings() {
     setGcalConnecting(true);
     try {
       // Resolved at tap time: an admin can switch viewpoint while this screen is open.
-      window.location.href = await requestGoogleConnectUrl(await getCurrentBusinessId());
+      const url = await requestGoogleConnectUrl(await getCurrentBusinessId());
+      if (!mountedRef.current) return; // they moved to another screen meanwhile
+      window.location.href = url;
       // If Google opened over the app and was dismissed, this page never reloads: free the button.
       gcalBusyTimer.current = setTimeout(() => setGcalConnecting(false), 8000);
     } catch (e) {

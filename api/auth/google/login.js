@@ -39,6 +39,13 @@ export default async function handler(req, res) {
     }
 
     const base = process.env.APP_BASE_URL || 'http://localhost:3000';
+    // Google always returns to APP_BASE_URL, and the cookie belongs to the host serving this
+    // request: from any other address the flow could never finish.
+    const appHost = new URL(base).host;
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').toLowerCase();
+    if (host && host !== appHost) {
+      return res.status(400).json({ error: `Open the app at ${appHost} to connect Google Calendar.` });
+    }
     const nonce = crypto.randomBytes(16).toString('hex');
 
     const oauth2Client = new google.auth.OAuth2(

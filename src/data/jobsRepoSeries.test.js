@@ -10,7 +10,7 @@ vi.mock('../lib/supabase', () => ({
 vi.mock('./currentBusiness', () => ({ getCurrentBusinessId: async () => 'biz-1' }));
 vi.mock('../lib/errorTracking', () => ({ logClientError: vi.fn() }));
 
-const { updateJob, createJob, revertJobToPreCompletion } = await import('./jobsRepo');
+const { updateJob, createJob } = await import('./jobsRepo');
 const { logClientError } = await import('../lib/errorTracking');
 
 const TPL = 'tpl-1';
@@ -60,18 +60,24 @@ describe('updateJob series: service location moves clear the cached drive time (
 });
 
 describe('updateJob series: Google Calendar sync covers every visit (A6)', () => {
-  it('syncs all 12 visits, ordered by date, in batches of 4; first batch awaited, the rest follow', async () => {
+  it('has synced all 12 visits, ordered by date, by the time the save returns', async () => {
     // inserted out of date order on purpose
-    const visits = [12, 3, 7, 1, 9, 2, 11, 5, 4, 10, 6, 8].map(n => visit(n));
+    const visits = [12, 3, 7, 1, 9, 2, 11, 5, 4, 10, 6, 8].map(n => visit(n, { scheduled_date: `2099-01-${String(n).padStart(2, '0')}` }));
     fake = createFakeSupabase({ jobs: visits });
     await updateJob('j1', { service_name: 'Deep Clean' }, 'all');
-    expect(events.length).toBeGreaterThanOrEqual(4); // the first batch is done when updateJob returns
-    await vi.waitFor(() => expect(syncedIds()).toHaveLength(12));
     expect(syncedIds()).toEqual(['j1', 'j2', 'j3', 'j4', 'j5', 'j6', 'j7', 'j8', 'j9', 'j10', 'j11', 'j12']);
     expect(new Set(syncedIds()).size).toBe(12);
   });
 
-  it('a failing sync in the tail is logged, never an unhandled rejection or a thrown error', async () => {
+  it('syncs upcoming visits before old ones that were never wrapped up', async () => {
+    fake = createFakeSupabase({ jobs: [
+      visit(1, { scheduled_date: '2020-01-01' }), visit(2, { scheduled_date: '2099-01-08' }), visit(3, { scheduled_date: '2099-01-01' }),
+    ] });
+    await updateJob('j1', { service_name: 'Deep Clean' }, 'all');
+    expect(syncedIds()).toEqual(['j3', 'j2', 'j1']);
+  });
+
+  it('a failing sync is logged, never an unhandled rejection or a thrown error', async () => {
     fake = createFakeSupabase({ jobs: [1, 2, 3, 4, 5, 6].map(n => visit(n)) });
     globalThis.fetch = vi.fn(async () => { throw new Error('network down'); });
     await expect(updateJob('j1', { service_name: 'X' }, 'all')).resolves.toBeDefined();
@@ -97,36 +103,6 @@ describe('updateJob series: Google Calendar sync covers every visit (A6)', () =>
     expect(lastWorkerWrite).toBeGreaterThan(-1);
     expect(lastWorkerWrite).toBeLessThan(firstSync);
     expect(fake.db.job_workers.map(r => r.job_id).sort()).toEqual(['j1', 'j2', 'j3', 'j4', 'j5', 'j6']);
-  });
-});
-
-describe('revertJobToPreCompletion reopens a carried note', () => {
-  const done = (extra = {}) => ({ id: 'j1', business_id: 'biz-1', client_id: 'c1', job_status: 'Completed', payment_status: '', job_notes: 'bring ladder', notes_resolved_at: '2026-12-08T10:00:00Z', ...extra });
-  const run = async (client) => {
-    fake = createFakeSupabase({ businesses: [{ id: 'biz-1', hst_rate: 0.13, tax_enabled: false }], jobs: [done()], clients: [client] });
-    await revertJobToPreCompletion('j1');
-    return fake.db;
-  };
-
-  it('carry + undo: the carried copy is cleared AND the source note is open again', async () => {
-    const db = await run({ id: 'c1', business_id: 'biz-1', pending_note: 'bring ladder', pending_note_source_job_id: 'j1' });
-    expect(db.clients[0]).toMatchObject({ pending_note: null, pending_note_source_job_id: null });
-    expect(db.jobs[0].notes_resolved_at).toBeNull();
-    expect(db.jobs[0].job_status).toBe('Scheduled');
-  });
-
-  it('nothing carried from this job (ticked Done, or the next booking consumed it): notes_resolved_at is left alone', async () => {
-    const db = await run({ id: 'c1', business_id: 'biz-1', pending_note: 'other', pending_note_source_job_id: 'j-other' });
-    expect(db.clients[0].pending_note).toBe('other');
-    expect(db.jobs[0].notes_resolved_at).toBe('2026-12-08T10:00:00Z');
-    const none = await run({ id: 'c1', business_id: 'biz-1', pending_note: null, pending_note_source_job_id: null });
-    expect(none.jobs[0].notes_resolved_at).toBe('2026-12-08T10:00:00Z');
-  });
-
-  it("another business's client row is never touched", async () => {
-    const db = await run({ id: 'c9', business_id: 'biz-2', pending_note: 'x', pending_note_source_job_id: 'j1' });
-    expect(db.clients[0].pending_note).toBe('x');
-    expect(db.jobs[0].notes_resolved_at).toBe('2026-12-08T10:00:00Z');
   });
 });
 

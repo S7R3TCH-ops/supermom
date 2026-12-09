@@ -575,7 +575,9 @@ export default function Home() {
       // drive_to, whose recompute relies on it.
       const driveTarget = targets.find(j => j.start > now);
       const live = driveTarget && newDrives[driveTarget.id];
-      if (live) {
+      // Skip it if the job's address changed while this read was in flight.
+      const addressNow = addrSnapshotRef.current?.[driveTarget?.id];
+      if (live && (addressNow === undefined || addressNow === driveTarget.address)) {
         patchJobAiContext(driveTarget.id, {
           drive_to_live: { durationValue: live.durationValue, duration: live.duration, computed_at: new Date().toISOString() },
         }).catch(() => { /* best-effort — the alert falls back to the static chain */ });

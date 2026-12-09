@@ -1549,7 +1549,7 @@ async function statlerTool(req, res, supabase) {
       return res.status(200).json({
         result: `${clients.length} clients match — ask the user which one.`,
         total: clients.length,
-        candidates: clients.slice(0, 5).map(c => ({ id: c.id, first_name: c.first_name, last_name: c.last_name }))
+        candidates: clients.slice(0, 5).map(c => ({ id: c.id, first_name: c.first_name, last_name: c.last_name, ...(c.company_name ? { company_name: c.company_name } : {}) }))
       });
     }
 

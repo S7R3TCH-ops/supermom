@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from 'vitest';
-import { isNoteOpen, isNoteDone, isNoteOpenAnyAge, isNoteDoneAnyAge, NOTE_CARD_RECENT_DAYS, carryPreJobNote } from './noteState';
+import { describe, it, expect } from 'vitest';
+import { isNoteOpen, isNoteDone, isNoteOpenAnyAge, isNoteDoneAnyAge, NOTE_CARD_RECENT_DAYS } from './noteState';
 
 // Deterministic clock: 2026-12-06 12:00 Toronto.
 const NOW = new Date('2026-12-06T17:00:00Z');
@@ -157,65 +157,5 @@ describe('isNoteOpenAnyAge / isNoteDoneAnyAge (job detail sheet: no cutoff)', ()
     expect(isNoteOpenAnyAge({ ...base, job_status: 'Completed', job_notes: ' ' })).toBe(false);
     expect(isNoteOpenAnyAge(null)).toBe(false);
     expect(isNoteDoneAnyAge(undefined)).toBe(false);
-  });
-});
-
-describe('carryPreJobNote', () => {
-  it('resolves the source job note once setPendingNote succeeds', async () => {
-    const setPendingNote = vi.fn().mockResolvedValue(undefined);
-    const setJobNoteResolved = vi.fn().mockResolvedValue(undefined);
-    const warn = vi.fn();
-
-    const res = await carryPreJobNote({
-      clientId: 'c1',
-      noteText: '  Bring extra bins  ',
-      jobId: 'j1',
-      setPendingNote,
-      setJobNoteResolved,
-      nowIso: () => '2026-12-09T12:00:00.000Z',
-      warn,
-    });
-
-    expect(setPendingNote).toHaveBeenCalledWith('c1', 'Bring extra bins', 'j1');
-    expect(setJobNoteResolved).toHaveBeenCalledWith('j1', '2026-12-09T12:00:00.000Z');
-    expect(res).toEqual({ carried: true, resolved: true });
-    expect(warn).not.toHaveBeenCalled();
-  });
-
-  it('leaves the source note open (does not resolve) when setPendingNote fails', async () => {
-    const setPendingNote = vi.fn().mockRejectedValue(new Error('network down'));
-    const setJobNoteResolved = vi.fn().mockResolvedValue(undefined);
-    const warn = vi.fn();
-
-    const res = await carryPreJobNote({
-      clientId: 'c1',
-      noteText: 'Bring extra bins',
-      jobId: 'j1',
-      setPendingNote,
-      setJobNoteResolved,
-      warn,
-    });
-
-    expect(setJobNoteResolved).not.toHaveBeenCalled();
-    expect(res).toEqual({ carried: false, resolved: false });
-    expect(warn).toHaveBeenCalledOnce();
-  });
-
-  it('stays non-fatal when setJobNoteResolved fails after a successful carry', async () => {
-    const setPendingNote = vi.fn().mockResolvedValue(undefined);
-    const setJobNoteResolved = vi.fn().mockRejectedValue(new Error('db blip'));
-    const warn = vi.fn();
-
-    const res = await carryPreJobNote({
-      clientId: 'c1',
-      noteText: 'Bring extra bins',
-      jobId: 'j1',
-      setPendingNote,
-      setJobNoteResolved,
-      warn,
-    });
-
-    expect(res).toEqual({ carried: true, resolved: false });
-    expect(warn).toHaveBeenCalledOnce();
   });
 });

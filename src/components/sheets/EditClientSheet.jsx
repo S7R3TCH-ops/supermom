@@ -311,7 +311,7 @@ export default function EditClientSheet({ clientId, onClose }) {
                     <input className="sm-input" style={inputStyle} value={pl.province || ''} onChange={e => upd('province', e.target.value)} placeholder="Province" aria-label="Location province" />
                     <input className="sm-input" style={inputStyle} value={pl.postal_code || ''} onChange={e => upd('postal_code', e.target.value)} placeholder="Postal code" aria-label="Location postal code" />
                     <input className="sm-input" style={inputStyle} value={pl.contact_name || ''} onChange={e => upd('contact_name', e.target.value)} placeholder="On-site contact" aria-label="Location contact name" />
-                    <input className="sm-input" style={inputStyle} type="tel" value={pl.contact_phone || ''} onChange={e => upd('contact_phone', e.target.value)} placeholder="Contact phone" aria-label="Location contact phone" />
+                    <input className="sm-input" style={inputStyle} type="tel" value={/^\+1\d{10}$/.test(pl.contact_phone || '') ? formatPhone(pl.contact_phone) : (pl.contact_phone || '')} onChange={e => upd('contact_phone', e.target.value)} placeholder="Contact phone" aria-label="Location contact phone" />
                     <button type="button" aria-label={`Remove ${pl.label || pl.street || 'this location'}`} onClick={() => setPlaces(list => list.filter((_, j) => j !== i))}
                       style={{ gridColumn: '1 / -1', background: 'none', border: 'none', color: T.inkMuted, fontSize: 13, cursor: 'pointer', textAlign: 'left', padding: '2px 0', minHeight: 44, fontFamily: T.font }}>
                       Remove this location

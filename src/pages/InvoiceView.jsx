@@ -295,6 +295,8 @@ export default function InvoiceView() {
     setPdfFile(null); setPdfError(false);
     try {
       await setInvoiceShowServiceAddress(id, next);
+      // Saved: the tick must show what emails and PDFs will now use, even if the reload fails.
+      setInvoice(prev => (prev ? { ...prev, show_service_address: next } : prev));
       await reload({ keepSelections: true });
     } catch (e) {
       console.error('Service address toggle error:', e);

@@ -6,7 +6,7 @@ import {
   hasServiceAddress, normalizeServiceLocation, normalizeSavedLocations, snapshotFromSaved,
   serviceLocationAddress, savedLocationLabel, contactAfterPick,
 } from '../../lib/serviceLocation';
-import { normalizePhone } from '../../lib/phone';
+import { normalizePhone, formatPhone } from '../../lib/phone';
 import { normalizeLocationPhone } from '../../lib/serviceLocationPhone';
 import { streetLine } from '../../lib/address';
 
@@ -174,7 +174,7 @@ export default function ServiceLocationPicker({ T, clientId, clientAddress = '',
             id={fid('cphone')}
             style={inputStyle}
             type="tel"
-            value={contact.contact_phone}
+            value={/^\+1\d{10}$/.test(contact.contact_phone) ? formatPhone(contact.contact_phone) : contact.contact_phone}
             onChange={e => set('contact_phone', e.target.value)}
             onBlur={e => { const n = normalizePhone(e.target.value); if (n && n !== e.target.value) set('contact_phone', n); }}
             placeholder="(555) 555-5555"

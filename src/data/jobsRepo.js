@@ -437,12 +437,8 @@ export async function updateJob(id, patch, seriesAction = 'this') {
       : setJobWorkers(j.id, businessId, [])));
   }
 
-  // Sync every affected visit, in date order. The first batch is awaited (the next visit
-  // is what Sandra looks at); the rest continue in the background so the UI isn't held.
-  // triggerGCalSync never throws; the .catch is a belt-and-braces guard on the chain.
-  const { first: gcalFirst, tail: gcalTail } = syncJobsToGCal(data);
-  gcalTail.catch(e => logClientError(e, { source: 'updateJob:series:gcal-tail' }));
-  await gcalFirst;
+  // Every affected visit, awaited: closing the app mid-way would leave the rest stale in Google.
+  await syncJobsToGCal(data);
 
   // Update the template itself if 'all'
   if (seriesAction === 'all') {
@@ -910,24 +906,11 @@ export async function revertJobToPreCompletion(id) {
   // text no longer exists anywhere but the client row. Clear it (scoped to
   // this exact job) rather than leave it dangling to resurface stale on the
   // client's next new job.
-  const { data: clearedNotes, error: noteErr } = await supabase.from('clients')
+  const { error: noteErr } = await supabase.from('clients')
     .update({ pending_note: null, pending_note_source_job_id: null })
     .eq('business_id', businessId)
-    .eq('pending_note_source_job_id', id)
-    .select('id');
+    .eq('pending_note_source_job_id', id);
   if (noteErr) throw noteErr;
-
-  // "Carry to next job" also marked this job's own note resolved. The carried copy was just
-  // cleared, so reopen the original or the note would be neither carried nor open. Only when
-  // a carried note really was cleared: if the user ticked Done, or the next booking already
-  // consumed the note, notes_resolved_at stays as it is.
-  if ((clearedNotes ?? []).length > 0) {
-    const { error: reopenErr } = await supabase.from('jobs')
-      .update({ notes_resolved_at: null })
-      .eq('id', id)
-      .eq('business_id', businessId);
-    if (reopenErr) throw reopenErr;
-  }
 
   return { unwoundJobIds };
 }
@@ -1281,19 +1264,17 @@ function triggerLearningEnrichment(clientId) {
     .catch(err => console.error('Learning enrichment error:', err));
 }
 
-// Upserts the given jobs to Google Calendar in date order, GCAL_BATCH at a time (each call is a
-// Vercel function + Google round trip, so they are not all fired at once). `first` settles when
-// the first batch is done; `tail` when every batch is. Neither ever rejects on a sync failure
-// (triggerGCalSync logs it), so callers can await `first` and let `tail` run on.
-const GCAL_BATCH = 4;
-function syncJobsToGCal(jobs) {
-  const ordered = [...jobs].sort((a, b) => String(a.scheduled_date ?? '').localeCompare(String(b.scheduled_date ?? '')));
-  const batches = [];
-  for (let i = 0; i < ordered.length; i += GCAL_BATCH) batches.push(ordered.slice(i, i + GCAL_BATCH));
-  const run = (batch) => Promise.allSettled(batch.map(j => triggerGCalSync(j.id, 'upsert')));
-  const first = batches.length ? run(batches[0]) : Promise.resolve();
-  const tail = first.then(async () => { for (const batch of batches.slice(1)) await run(batch); });
-  return { first, tail };
+// Upserts the given jobs to Google Calendar, GCAL_BATCH at a time (each call is a Vercel
+// function + Google round trip). Upcoming visits go first, in date order, then any past ones.
+// Never rejects on a sync failure: triggerGCalSync logs it.
+const GCAL_BATCH = 6;
+async function syncJobsToGCal(jobs) {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto' }).format(new Date());
+  const day = (j) => String(j.scheduled_date ?? '');
+  const ordered = [...jobs].sort((a, b) => (day(a) < today) - (day(b) < today) || day(a).localeCompare(day(b)));
+  for (let i = 0; i < ordered.length; i += GCAL_BATCH) {
+    await Promise.allSettled(ordered.slice(i, i + GCAL_BATCH).map(j => triggerGCalSync(j.id, 'upsert')));
+  }
 }
 
 async function triggerGCalSync(jobId, action = 'upsert') {

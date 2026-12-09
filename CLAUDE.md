@@ -154,7 +154,7 @@ PWA manifest lives in `vite.config.js` (VitePWA plugin); icons have `#FC4693` pi
 - **Service address + on-site contact per job** (v0.13.126): saved places on the client, snapshot on the job; used by Google event, navigation, drive times, leave alert, Calendar, voice job detail. Helper `src/lib/serviceLocation.js`.
 - **On invoices it is off by default** (v0.13.127), owner ticks it per invoice; address only. **The public `/i/:id` JSON must go through `redactInvoiceServiceLocations`**: never send `service_location`, its label or contact raw.
 - **Assigned Wingmom/Sidekick's name on the Google event** (title + description, no invite). Series edits now sync every affected visit, not just 5.
-- Small: full-width NOTE on Next-up, "Needs wrap-up" in Search, carried note resolves on the source job (undo reopens it), company profile rows name who it is for, due date in the company invoice email.
+- Small: full-width NOTE on Next-up, "Needs wrap-up" in Search, company profile rows name who it is for, due date in the company invoice email.
 
 ### Previous: 0.13.125 - Dec 6, 2026 (NOTE pill stays on job cards until cleared)
 

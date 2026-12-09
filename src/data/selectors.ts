@@ -88,6 +88,11 @@ export interface UpcomingJobItem {
   amt: string;
   job_status: string;
   payment_status: string;
+  owner_attending: boolean | null;
+  workers: JobWorkerRow[];
+  worker_id: string | null;
+  worker_name: string | null;
+  assignee_type: string | null;
   billedTo: string | null;
   serviceFor: string | null;
 }
@@ -100,6 +105,11 @@ export interface HistoryJobItem {
   amt: string;
   status: 'paid' | 'partial' | 'unpaid' | 'billed';
   job_status: string;
+  owner_attending: boolean | null;
+  workers: JobWorkerRow[];
+  worker_id: string | null;
+  worker_name: string | null;
+  assignee_type: string | null;
   /** Company this visit is billed to (shown on the service client's profile). */
   billedTo: string | null;
   /** Service client name (shown on the company's profile for jobs it pays for). */
@@ -170,6 +180,7 @@ export interface DisplayJob {
   worker_pay: number | null;
   worker_paid: boolean;
   assignee_type: string | null;
+  owner_attending: boolean | null;
   service_name: string;
   scheduled_at: string | null;
   duration_est: number | null;
@@ -223,9 +234,10 @@ function clientColor(row: ClientRow): string {
   return PALETTE[hashStr(row.id ?? clientDisplayName(row)) % PALETTE.length];
 }
 
-function toUpcomingItem(j: JobInput & Record<string, unknown>): UpcomingJobItem {
+function toUpcomingItem(j: JobInput & Record<string, unknown>): Omit<UpcomingJobItem, 'billedTo' | 'serviceFor'> {
   const startStr = fmtTime(j?.scheduled_at as string);
   const endStr = fmtEndTime(j?.scheduled_at as string, j?.estimated_hours as number);
+  const workers: JobWorkerRow[] = Array.isArray(j?.workers) ? j.workers as JobWorkerRow[] : [];
   return {
     id: j?.id as string,
     date: fmtShortDate(j?.scheduled_at as string),
@@ -234,6 +246,11 @@ function toUpcomingItem(j: JobInput & Record<string, unknown>): UpcomingJobItem 
     amt: fmtMoney(computeJobTotal(j)),
     job_status: (j?.job_status as string) || 'Scheduled',
     payment_status: (j?.payment_status as string) || '',
+    owner_attending: (j?.owner_attending as boolean | null | undefined) ?? null,
+    workers,
+    worker_id: (j?.worker_id as string) ?? null,
+    worker_name: (j?.worker_name as string) ?? null,
+    assignee_type: (j?.assignee_type as string) ?? null,
   };
 }
 
@@ -366,6 +383,11 @@ export function toDisplayClient(
         : billedAway(j) ? 'billed'
         : 'unpaid',
       job_status: (j?.job_status as string) || 'Completed',
+      owner_attending: (j?.owner_attending as boolean | null | undefined) ?? null,
+      workers: Array.isArray(j?.workers) ? j.workers as JobWorkerRow[] : [],
+      worker_id: (j?.worker_id as string) ?? null,
+      worker_name: (j?.worker_name as string) ?? null,
+      assignee_type: (j?.assignee_type as string) ?? null,
       billedTo: billedToName(j),
       serviceFor: serviceForName(j),
     })),
@@ -412,6 +434,7 @@ export function toDisplayJob(
     worker_pay: (jobRow.worker_pay as number) ?? null,
     worker_paid: !!jobRow.worker_paid,
     assignee_type: (jobRow.assignee_type as string) ?? null,
+    owner_attending: (jobRow.owner_attending as boolean | null | undefined) ?? null,
     service_name: (jobRow.service_name as string) || 'Service',
     scheduled_at: (jobRow.scheduled_at as string) ?? null,
     duration_est: (jobRow.duration_est as number) ?? null,

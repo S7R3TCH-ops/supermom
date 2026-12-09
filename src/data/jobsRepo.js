@@ -17,6 +17,7 @@ import { setJobWorkers, markJobWorkerPaid, fetchJobWorkers, fetchJobWorkersForJo
 import { getClientCreditBalance, getJobIssuedCredit, applyCredit, issueCredit, moveCreditBackFromJob } from './creditsRepo';
 import { logClientError } from '../lib/errorTracking';
 import { PER_JOB_AI_CONTEXT_KEYS, omitKeys, mergeAiContextForJobSave } from '../lib/jobAiContext';
+import { OWNER_PERSON_ID, ownerAttendingValueForSave, sharedPeople } from '../lib/jobOwner';
 export { composeTorontoISO } from '../lib/dateUtils';
 
 function assertWrote(data, op) {
@@ -34,7 +35,7 @@ const SELECT_LIST = [
   'additional_cost', 'additional_cost_notes', 'additional_costs_json', 'total_amount',
   'job_status', 'payment_status', 'payment_method', 'job_notes', 'completion_notes', 'photo_links',
   'calendar_event_id', 'ai_context', 'deleted_at', 'notes_resolved_at',
-  'distance_to_km', 'distance_home_km', 'service_location',
+  'distance_to_km', 'distance_home_km', 'service_location', 'owner_attending',
 ].join(', ');
 
 export async function fetchActiveJobs() {
@@ -225,7 +226,10 @@ export async function createJob(payload) {
   const businessId = await getCurrentBusinessId();
   const recurrence = payload.ai_context?.recurrence_rule;
   const { worker_id: assignWorkerId, worker_pay: assignWorkerPay, ...payloadNoWorker } = payload;
-  const cleanPayload = normalizeJobPayload(payloadNoWorker);
+  const cleanPayload = normalizeJobPayload({
+    ...payloadNoWorker,
+    owner_attending: ownerAttendingValueForSave(Boolean(assignWorkerId), payloadNoWorker.owner_attending),
+  });
 
   if (recurrence && recurrence !== 'None') {
     return createRecurringSeries(cleanPayload, businessId, assignWorkerId, assignWorkerPay);
@@ -321,6 +325,9 @@ export async function updateJob(id, patch, seriesAction = 'this') {
   const hasWorkerReassignment = 'worker_id' in patch;
   const { worker_id, worker_pay, worker_paid, ...patchNoWorker } = patch;
   const cleanPatch = { ...normalizeJobPayload(patchNoWorker), updated_at: new Date().toISOString() };
+  if (hasWorkerReassignment) {
+    cleanPatch.owner_attending = ownerAttendingValueForSave(Boolean(worker_id), patchNoWorker.owner_attending);
+  }
 
   if (seriesAction === 'this') {
     if (cleanPatch.ai_context) {
@@ -1178,6 +1185,7 @@ function decorateJob(j) {
     ...j,
     scheduled_at: iso,
     duration_est: durationMin,
+    owner_attending: j.owner_attending ?? null,
     workers,
     worker_id: primary?.worker_id ?? null,
     worker_name: primary?.name ?? null,
@@ -1187,30 +1195,55 @@ function decorateJob(j) {
   };
 }
 
-// Returns jobs within `windowMinutes` of the given scheduled_at ISO string.
+// Returns jobs within `windowMinutes` of the given scheduled_at ISO string
+// that share at least one person (owner or assigned worker) with `candidate`.
 // Operates on already-fetched + decorated jobs (so the UI can pre-load and
 // then check conflicts without a roundtrip).
-// When a job has a known drive_to.durationValue (seconds), that travel time
-// plus a 15-min comfort buffer replaces the flat windowMinutes threshold.
-export function findConflicts(allJobs, scheduledAtISO, durationMin, windowMinutes = 60) {
+// When the shared person includes the owner AND the existing job has a known
+// drive_to.durationValue (seconds), that travel time plus a 15-min comfort
+// buffer replaces the flat windowMinutes threshold. Helper-only clashes always
+// use the flat windowMinutes buffer.
+export function findConflicts(allJobs, scheduledAtISO, durationMin, windowMinutes = 60, candidate = null) {
   const t = new Date(scheduledAtISO).getTime();
   if (Number.isNaN(t)) return [];
   const endT = t + durationMin * 60_000;
-  return allJobs.filter(j => {
-    if (j.deleted_at) return false;
-    if (j.job_status === 'Cancelled') return false;
+  const candidateJob = candidate && typeof candidate === 'object'
+    ? candidate
+    : { workers: [], owner_attending: null };
+  const conflicts = [];
+  for (const j of allJobs) {
+    if (j.deleted_at) continue;
+    if (j.job_status === 'Cancelled') continue;
+    const shared = sharedPeople(candidateJob, j);
+    if (shared.length === 0) continue;
     const jt = new Date(j.scheduled_at).getTime();
-    if (Number.isNaN(jt)) return false;
+    if (Number.isNaN(jt)) continue;
     const je = jt + ((j.duration_est ?? 0) * 60_000);
     const overlap = jt < endT && je > t;
-    if (overlap) return true;
-    const gap = Math.min(Math.abs(jt - endT), Math.abs(t - je));
-    const driveS = j.ai_context?.drive_to?.durationValue ?? 0;
-    const threshold = driveS > 0
-      ? (Math.round(driveS / 60) + 15) * 60_000
-      : windowMinutes * 60_000;
-    return gap < threshold;
-  });
+    const conflictOwner = shared.includes(OWNER_PERSON_ID);
+    if (!overlap) {
+      const gap = Math.min(Math.abs(jt - endT), Math.abs(t - je));
+      const driveS = conflictOwner ? (j.ai_context?.drive_to?.durationValue ?? 0) : 0;
+      const threshold = driveS > 0
+        ? (Math.round(driveS / 60) + 15) * 60_000
+        : windowMinutes * 60_000;
+      if (gap >= threshold) continue;
+    }
+    const conflictWorkerNames = (Array.isArray(j.workers) ? j.workers : [])
+      .filter(w => shared.includes(w?.worker_id ?? w?.id))
+      .map(w => w?.name)
+      .filter(Boolean);
+    if (conflictWorkerNames.length === 0 && j.worker_name && shared.includes(j.worker_id)) {
+      conflictWorkerNames.push(j.worker_name);
+    }
+    conflicts.push({
+      ...j,
+      sharedPeople: shared,
+      conflictOwner,
+      conflictWorkerNames,
+    });
+  }
+  return conflicts;
 }
 
 // ---------- Safe ai_context patch (no GCal sync) ----------

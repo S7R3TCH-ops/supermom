@@ -12,6 +12,7 @@ import AmtCell from '../components/ui/AmtCell';
 import { EmptyActivity, NoResults } from '../components/ui/Illustrations';
 import OfflineMessage from '../components/ui/OfflineMessage';
 import { fmtMoney } from '../lib/money';
+import { computeMileageStats } from '../lib/financeMileage';
 
 const periods = ['Week', 'Month', 'Year', 'All'];
 
@@ -440,17 +441,7 @@ export default function Finance() {
 
   const mileageStats = useMemo(() => {
     if (!mileageEnabled) return null;
-    const rows = completedPeriodJobs
-      .filter(j => j.raw?.distance_to_km != null || j.raw?.distance_home_km != null)
-      .map(j => ({
-        date: j.raw?.scheduled_date || '',
-        client: j.client_name || '',
-        service: j.raw?.service_name || '',
-        to_km: Number(j.raw?.distance_to_km || 0),
-        home_km: Number(j.raw?.distance_home_km || 0),
-      }));
-    const totalKm = rows.reduce((s, r) => s + r.to_km + r.home_km, 0);
-    return { rows, totalKm, deductible: totalKm * craRate };
+    return computeMileageStats(completedPeriodJobs, craRate);
   }, [completedPeriodJobs, mileageEnabled, craRate]);
 
   const transactions = useMemo(() => {

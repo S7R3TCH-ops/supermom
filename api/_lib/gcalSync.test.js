@@ -5,6 +5,7 @@ let events;
 let gcalCalls;
 let googleError;
 let failHeldLookup;
+let failTable; // name of a table whose reads fail (worker lookup failure tests)
 const gErr = (code) => Object.assign(new Error(`google ${code}`), { code });
 
 let reviveTombstones;
@@ -57,6 +58,7 @@ function makeQuery(table) {
         if (kind === 'eq') return v === val;
         if (kind === 'neq') return v !== val;
         if (kind === 'is') return (v ?? null) === val;
+        if (kind === 'in') return val.includes(v);
         return true;
       }),
     );
@@ -65,11 +67,13 @@ function makeQuery(table) {
     eq: (c, v) => (q.filters.push(['eq', c, v]), api),
     neq: (c, v) => (q.filters.push(['neq', c, v]), api),
     is: (c, v) => (q.filters.push(['is', c, v]), api),
+    in: (c, v) => (q.filters.push(['in', c, v]), api),
     limit: () => api,
     update: (patch) => ((q.op = 'update'), (q.patch = patch), api),
     single: () => Promise.resolve({ data: matches()[0] ?? null, error: matches()[0] ? null : { message: 'none' } }),
     maybeSingle: () => Promise.resolve({ data: matches()[0] ?? null, error: null }),
     then: (res, rej) => {
+      if (failTable === table) return Promise.resolve({ data: null, error: { message: `${table} down` } }).then(res, rej);
       if (failHeldLookup && q.filters.some(([k]) => k === 'neq')) return Promise.resolve({ data: null, error: { message: 'db down' } }).then(res, rej);
       if (q.op === 'update') matches().forEach((r) => Object.assign(r, q.patch));
       const rows = q.op === 'select' ? matches() : null;
@@ -111,11 +115,15 @@ beforeEach(() => {
   gcalCalls = [];
   googleError = null;
   failHeldLookup = false;
+  failTable = null;
   reviveTombstones = true;
   onInsert = null;
   db = {
     integrations: [{ business_id: BIZ, service_name: 'google_calendar', calendar_id: 'primary', refresh_token: 'rt' }],
     jobs: [],
+    job_workers: [],
+    workers: [],
+    businesses: [{ id: BIZ, ai_profile: {} }],
   };
 });
 
@@ -268,5 +276,120 @@ describe('gcal sync', () => {
     const out = await call(J1, 'delete');
     expect(out.code).toBe(500);
     expect(events.get('shared').status).not.toBe('cancelled');
+  });
+});
+
+
+// ---- assigned helper name on the event (title + description), never pay, never attendees ----
+describe('gcal sync: assigned helper', () => {
+  const W1 = 'w-1', W2 = 'w-2', OTHER_BIZ_W = 'w-x';
+  const worker = (id, name, person_type = 'worker', extra = {}) => ({ id, business_id: BIZ, name, person_type, ...extra });
+  const assign = (jobId, workerId, extra = {}) => ({ business_id: BIZ, job_id: jobId, worker_id: workerId, pay: 987, ...extra });
+  const evt = (jobId = J1) => events.get(detEventId(jobId));
+
+  it('one assigned worker: name in the title, labelled line in the description, no attendees, no pay', async () => {
+    db.jobs = [mkJob(J1)];
+    db.workers = [worker(W1, 'Pat Lee')];
+    db.job_workers = [assign(J1, W1)];
+    await call(J1, 'upsert');
+    expect(evt().summary).toBe('Chores - Katie S (Pat Lee)');
+    expect(evt().description).toContain('🦸 Sidekick: Pat Lee');
+    expect('attendees' in evt()).toBe(false);
+    expect(JSON.stringify(evt())).not.toContain('987');
+  });
+
+  it("uses the business's own label, and Wingmom for staff", async () => {
+    db.jobs = [mkJob(J1)];
+    db.businesses = [{ id: BIZ, ai_profile: { worker_labels: { worker: 'Helper', staff: 'Lead' } } }];
+    db.workers = [worker(W1, 'Pat Lee'), worker(W2, 'Sam Ode', 'staff')];
+    db.job_workers = [assign(J1, W1), assign(J1, W2)];
+    await call(J1, 'upsert');
+    expect(evt().description).toContain('Helper: Pat Lee');
+    expect(evt().description).toContain('Lead: Sam Ode');
+  });
+
+  it('default labels: staff is Wingmom, worker is Sidekick', async () => {
+    db.jobs = [mkJob(J1)];
+    db.workers = [worker(W1, 'Pat Lee'), worker(W2, 'Sam Ode', 'staff')];
+    db.job_workers = [assign(J1, W1), assign(J1, W2)];
+    await call(J1, 'upsert');
+    expect(evt().description).toContain('🦸 Sidekick: Pat Lee');
+    expect(evt().description).toContain('🌟 Wingmom: Sam Ode');
+  });
+
+  it('two assigned: both names joined with ", " in the title', async () => {
+    db.jobs = [mkJob(J1)];
+    db.workers = [worker(W1, 'Pat Lee'), worker(W2, 'Sam Ode')];
+    db.job_workers = [assign(J1, W1), assign(J1, W2)];
+    await call(J1, 'upsert');
+    expect(evt().summary).toBe('Chores - Katie S (Pat Lee, Sam Ode)');
+  });
+
+  it('none assigned: title and description exactly as before', async () => {
+    db.jobs = [mkJob(J1)];
+    await call(J1, 'upsert');
+    expect(evt().summary).toBe('Chores - Katie S');
+    expect(evt().description).not.toMatch(/Sidekick|Wingmom/);
+    expect(evt().description).toBe('Service: Chores\nClient: Katie S\n\nSynced from Supermom for Hire');
+  });
+
+  it('changed worker: the existing event is updated in place with the new name', async () => {
+    db.jobs = [mkJob(J1)];
+    db.workers = [worker(W1, 'Pat Lee'), worker(W2, 'Sam Ode')];
+    db.job_workers = [assign(J1, W1)];
+    await call(J1, 'upsert');
+    db.job_workers = [assign(J1, W2)]; // setJobWorkers: delete, then insert
+    await call(J1, 'upsert');
+    expect(live().length).toBe(1);
+    expect(evt().summary).toBe('Chores - Katie S (Sam Ode)');
+    expect(evt().description).not.toContain('Pat Lee');
+  });
+
+  it('removed worker: the name is gone from the existing event (title and description)', async () => {
+    db.jobs = [mkJob(J1)];
+    db.workers = [worker(W1, 'Pat Lee')];
+    db.job_workers = [assign(J1, W1)];
+    await call(J1, 'upsert');
+    expect(evt().summary).toContain('Pat Lee');
+    db.job_workers = [];
+    await call(J1, 'upsert');
+    expect(evt().summary).toBe('Chores - Katie S');
+    expect(JSON.stringify(evt())).not.toContain('Pat Lee');
+  });
+
+  it('worker lookup failure: the event still syncs without the name, and the error is logged', async () => {
+    db.jobs = [mkJob(J1)];
+    db.workers = [worker(W1, 'Pat Lee')];
+    db.job_workers = [assign(J1, W1)];
+    failTable = 'job_workers';
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const out = await call(J1, 'upsert');
+    expect(out.body.status).toBe('synced');
+    expect(evt().summary).toBe('Chores - Katie S');
+    expect(spy.mock.calls.some((c) => String(c[0]).includes('worker lookup failed'))).toBe(true);
+    spy.mockRestore();
+    // same when the second query (workers) fails
+    failTable = 'workers';
+    const spy2 = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect((await call(J1, 'upsert')).body.status).toBe('synced');
+    expect(evt().summary).toBe('Chores - Katie S');
+    spy2.mockRestore();
+  });
+
+  it("another business's worker is never shown", async () => {
+    db.jobs = [mkJob(J1)];
+    db.workers = [{ id: OTHER_BIZ_W, business_id: 'biz-2', name: 'Zed Other', person_type: 'worker' }];
+    db.job_workers = [assign(J1, OTHER_BIZ_W), { business_id: 'biz-2', job_id: J1, worker_id: OTHER_BIZ_W }];
+    await call(J1, 'upsert');
+    expect(JSON.stringify(evt())).not.toContain('Zed Other');
+    expect(evt().summary).toBe('Chores - Katie S');
+  });
+
+  it('a soft-deleted worker who is still assigned keeps their name', async () => {
+    db.jobs = [mkJob(J1)];
+    db.workers = [worker(W1, 'Pat Lee', 'worker', { deleted_at: '2026-10-01T00:00:00Z' })];
+    db.job_workers = [assign(J1, W1)];
+    await call(J1, 'upsert');
+    expect(evt().summary).toBe('Chores - Katie S (Pat Lee)');
   });
 });

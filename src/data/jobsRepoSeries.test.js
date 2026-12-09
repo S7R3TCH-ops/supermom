@@ -10,7 +10,7 @@ vi.mock('../lib/supabase', () => ({
 vi.mock('./currentBusiness', () => ({ getCurrentBusinessId: async () => 'biz-1' }));
 vi.mock('../lib/errorTracking', () => ({ logClientError: vi.fn() }));
 
-const { updateJob, revertJobToPreCompletion } = await import('./jobsRepo');
+const { updateJob, createJob, revertJobToPreCompletion } = await import('./jobsRepo');
 const { logClientError } = await import('../lib/errorTracking');
 
 const TPL = 'tpl-1';
@@ -135,5 +135,55 @@ describe('service location contact phone is stored normalized (A13)', () => {
     fake = createFakeSupabase({ jobs: [visit(1)] });
     await updateJob('j1', { service_location: { street: '1 Oak Ave', contact_name: 'Jo', contact_phone: '(555) 555-0142' } }, 'this');
     expect(fake.db.jobs[0].service_location.contact_phone).toBe('+15555550142');
+  });
+});
+
+describe('worker changes are saved before the calendar sync runs (Part 2 ordering)', () => {
+  const W = [{ id: 'w1', business_id: 'biz-1', name: 'Pat Lee', person_type: 'worker' }];
+  const trackWorkerWrites = () => {
+    const origFrom = fake.supabase.from;
+    fake.supabase.from = (t) => {
+      const b = origFrom(t);
+      if (t === 'job_workers') {
+        const origThen = b.then;
+        b.then = (ok, err) => origThen((r) => { events.push(['workers']); return ok ? ok(r) : r; }, err);
+      }
+      return b;
+    };
+  };
+  const workersBeforeSync = () => {
+    const kinds = events.map(e => e[0]);
+    expect(kinds).toContain('workers');
+    expect(kinds).toContain('sync');
+    expect(kinds.lastIndexOf('workers')).toBeLessThan(kinds.indexOf('sync'));
+  };
+
+  it('single job update: assign, change and remove each write job_workers first, then sync', async () => {
+    fake = createFakeSupabase({ jobs: [visit(1, { template_id: null })], workers: W });
+    trackWorkerWrites();
+    for (const patch of [{ worker_id: 'w1', worker_pay: 10 }, { worker_id: 'w1', worker_pay: 12 }, { worker_id: null }]) {
+      events.length = 0;
+      await updateJob('j1', patch, 'this');
+      await vi.waitFor(() => expect(events.some(e => e[0] === 'sync')).toBe(true));
+      workersBeforeSync();
+    }
+    expect(fake.db.job_workers).toEqual([]); // removed last
+  });
+
+  it('booking a single job with a helper: workers first, then sync', async () => {
+    fake = createFakeSupabase({ jobs: [], workers: W, businesses: [{ id: 'biz-1', hst_rate: 0.13, tax_enabled: false }] });
+    trackWorkerWrites();
+    await createJob({ client_id: 'c1', service_name: 'Clean', scheduled_date: '2026-12-20', scheduled_time: '09:00', worker_id: 'w1', worker_pay: 15 });
+    workersBeforeSync();
+    expect(fake.db.job_workers).toHaveLength(1);
+  });
+
+  it('booking a recurring series with a helper: every visit gets the worker before any sync', async () => {
+    fake = createFakeSupabase({ jobs: [], workers: W, job_templates: [] });
+    trackWorkerWrites();
+    await createJob({ client_id: 'c1', service_name: 'Clean', scheduled_date: '2026-12-20', scheduled_time: '09:00', worker_id: 'w1', ai_context: { recurrence_rule: 'Weekly' } });
+    expect(fake.db.job_workers).toHaveLength(12);
+    workersBeforeSync();
+    expect(syncedIds()).toHaveLength(12);
   });
 });

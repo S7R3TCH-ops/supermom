@@ -10,7 +10,7 @@ vi.mock('../lib/supabase', () => ({
 vi.mock('./currentBusiness', () => ({ getCurrentBusinessId: async () => 'biz-1' }));
 vi.mock('../lib/errorTracking', () => ({ logClientError: vi.fn() }));
 
-const { updateJob } = await import('./jobsRepo');
+const { updateJob, revertJobToPreCompletion } = await import('./jobsRepo');
 const { logClientError } = await import('../lib/errorTracking');
 
 const TPL = 'tpl-1';
@@ -97,5 +97,35 @@ describe('updateJob series: Google Calendar sync covers every visit (A6)', () =>
     expect(lastWorkerWrite).toBeGreaterThan(-1);
     expect(lastWorkerWrite).toBeLessThan(firstSync);
     expect(fake.db.job_workers.map(r => r.job_id).sort()).toEqual(['j1', 'j2', 'j3', 'j4', 'j5', 'j6']);
+  });
+});
+
+describe('revertJobToPreCompletion reopens a carried note', () => {
+  const done = (extra = {}) => ({ id: 'j1', business_id: 'biz-1', client_id: 'c1', job_status: 'Completed', payment_status: '', job_notes: 'bring ladder', notes_resolved_at: '2026-12-08T10:00:00Z', ...extra });
+  const run = async (client) => {
+    fake = createFakeSupabase({ businesses: [{ id: 'biz-1', hst_rate: 0.13, tax_enabled: false }], jobs: [done()], clients: [client] });
+    await revertJobToPreCompletion('j1');
+    return fake.db;
+  };
+
+  it('carry + undo: the carried copy is cleared AND the source note is open again', async () => {
+    const db = await run({ id: 'c1', business_id: 'biz-1', pending_note: 'bring ladder', pending_note_source_job_id: 'j1' });
+    expect(db.clients[0]).toMatchObject({ pending_note: null, pending_note_source_job_id: null });
+    expect(db.jobs[0].notes_resolved_at).toBeNull();
+    expect(db.jobs[0].job_status).toBe('Scheduled');
+  });
+
+  it('nothing carried from this job (ticked Done, or the next booking consumed it): notes_resolved_at is left alone', async () => {
+    const db = await run({ id: 'c1', business_id: 'biz-1', pending_note: 'other', pending_note_source_job_id: 'j-other' });
+    expect(db.clients[0].pending_note).toBe('other');
+    expect(db.jobs[0].notes_resolved_at).toBe('2026-12-08T10:00:00Z');
+    const none = await run({ id: 'c1', business_id: 'biz-1', pending_note: null, pending_note_source_job_id: null });
+    expect(none.jobs[0].notes_resolved_at).toBe('2026-12-08T10:00:00Z');
+  });
+
+  it("another business's client row is never touched", async () => {
+    const db = await run({ id: 'c9', business_id: 'biz-2', pending_note: 'x', pending_note_source_job_id: 'j1' });
+    expect(db.clients[0].pending_note).toBe('x');
+    expect(db.jobs[0].notes_resolved_at).toBe('2026-12-08T10:00:00Z');
   });
 });

@@ -909,11 +909,24 @@ export async function revertJobToPreCompletion(id) {
   // text no longer exists anywhere but the client row. Clear it (scoped to
   // this exact job) rather than leave it dangling to resurface stale on the
   // client's next new job.
-  const { error: noteErr } = await supabase.from('clients')
+  const { data: clearedNotes, error: noteErr } = await supabase.from('clients')
     .update({ pending_note: null, pending_note_source_job_id: null })
     .eq('business_id', businessId)
-    .eq('pending_note_source_job_id', id);
+    .eq('pending_note_source_job_id', id)
+    .select('id');
   if (noteErr) throw noteErr;
+
+  // "Carry to next job" also marked this job's own note resolved. The carried copy was just
+  // cleared, so reopen the original or the note would be neither carried nor open. Only when
+  // a carried note really was cleared: if the user ticked Done, or the next booking already
+  // consumed the note, notes_resolved_at stays as it is.
+  if ((clearedNotes ?? []).length > 0) {
+    const { error: reopenErr } = await supabase.from('jobs')
+      .update({ notes_resolved_at: null })
+      .eq('id', id)
+      .eq('business_id', businessId);
+    if (reopenErr) throw reopenErr;
+  }
 
   return { unwoundJobIds };
 }

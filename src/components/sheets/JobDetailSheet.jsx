@@ -1362,7 +1362,9 @@ function BillToRow({ job, T, onSaved }) {
     try {
       const res = await setJobBillTo(job.id, value || null, job.template_id ? scope : 'this');
       onSaved?.(res.skipped.length > 0
-        ? `Bill to updated. ${res.skipped.length} earlier visit${res.skipped.length === 1 ? ' was' : 's were'} left as they were (already emailed or invoiced).`
+        ? `Bill to updated. ${res.skipped.length === 1
+          ? '1 visit was left as it was'
+          : `${res.skipped.length} visits were left as they were`} (already emailed or invoiced).`
         : 'Bill to updated');
     } catch (e) {
       setErr(e.message || String(e));

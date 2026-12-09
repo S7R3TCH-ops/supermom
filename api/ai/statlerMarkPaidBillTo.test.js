@@ -61,4 +61,26 @@ describe('supermom_mark_paid honours Bill-To', () => {
     expect(out.body.result).toMatch(/billed to a company/);
     expect(fake.writes).toHaveLength(0);
   });
+
+  it('uses company_name in spoken reply instead of contact person name when set', async () => {
+    fake.db.clients = [
+      { id: 'co2', business_id: BIZ, first_name: 'Bob', last_name: 'Smith', company_name: 'North Star Co' },
+    ];
+    fake.db.jobs = [job('co-job', '2026-10-06', { bill_to_client_id: 'co2' })];
+    const out = await markPaid('North Star Co');
+    expect(out.code).toBe(200);
+    expect(out.body.result).toContain('for North Star Co.');
+    expect(out.body.result).not.toContain('Bob Smith');
+  });
+
+  it('uses company_name cleanly for a blank-contact company and falls back to person name for individuals', async () => {
+    const coOut = await markPaid('Acme Ltd');
+    expect(coOut.code).toBe(200);
+    expect(coOut.body.result).toContain('for Acme Ltd.');
+    expect(coOut.body.result).not.toContain('null');
+
+    const personOut = await markPaid('Jane Doe');
+    expect(personOut.code).toBe(200);
+    expect(personOut.body.result).toContain('for Jane Doe.');
+  });
 });

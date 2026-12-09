@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAppTheme } from '../context/AppThemeContext';
 import { useJobDetailSheet } from '../context/JobDetailSheetContext';
 import { useSearchJobs } from '../data/useData';
+import { isWrapUpDue } from '../lib/wrapUp';
 
 // Month/day/year parts for the date chip. The old fmtDate returned
 // "Mon, Jul 14" and the chip split on spaces — rendering "MON," + "Jul"
@@ -133,6 +134,14 @@ export default function Search() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {results.map(j => {
                 const dp = dateParts(j.scheduled_date);
+                const needsWrapUp = isWrapUpDue(j);
+                const pillBg = needsWrapUp
+                  ? T.status.attention.pill
+                  : j.job_status === 'Completed' ? T.greenBg : T.pinkTint;
+                const pillColor = needsWrapUp
+                  ? T.status.attention.text
+                  : j.job_status === 'Completed' ? T.greenFg : T.pink;
+                const pillLabel = needsWrapUp ? 'Needs wrap-up' : (j.job_status || 'Scheduled');
                 return (
                 <button
                   key={j.id}
@@ -170,12 +179,12 @@ export default function Search() {
                     </div>
                   </div>
                   <span style={{
-                    background: j.job_status === 'Completed' ? T.greenBg : T.pinkTint,
-                    color: j.job_status === 'Completed' ? T.greenFg : T.pink,
+                    background: pillBg,
+                    color: pillColor,
                     borderRadius: 5, padding: '2px 7px',
                     fontFamily: T.font, fontSize: 9, fontWeight: 700, letterSpacing: '0.4px', textTransform: 'uppercase',
                     flexShrink: 0,
-                  }}>{j.job_status || 'Scheduled'}</span>
+                  }}>{pillLabel}</span>
                 </button>
                 );
               })}

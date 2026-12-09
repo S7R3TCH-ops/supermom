@@ -80,3 +80,33 @@ export function isNoteOpenAnyAge(job) {
 export function isNoteDoneAnyAge(job) {
   return hasNote(job) && isActiveStatus(job) && !!job?.notes_resolved_at;
 }
+
+// Carry a pre-job note forward onto the client, then mark it resolved on the
+// source job so the same NOTE pill doesn't show on both jobs. If carrying
+// fails, leave the source note open so nothing is lost. Both writes are
+// non-fatal so payment recording is never blocked.
+export async function carryPreJobNote({
+  clientId,
+  noteText,
+  jobId,
+  setPendingNote,
+  setJobNoteResolved,
+  nowIso = () => new Date().toISOString(),
+  warn = console.warn,
+}) {
+  const trimmed = noteText?.trim();
+  if (!trimmed || !clientId) return { carried: false, resolved: false };
+  try {
+    await setPendingNote(clientId, trimmed, jobId);
+  } catch (e) {
+    warn('setPendingNote (pre-job note carry) failed (non-fatal — payment already recorded):', e);
+    return { carried: false, resolved: false };
+  }
+  try {
+    await setJobNoteResolved(jobId, nowIso());
+    return { carried: true, resolved: true };
+  } catch (e) {
+    warn('setJobNoteResolved (after pre-job note carry) failed (non-fatal — note already carried):', e);
+    return { carried: true, resolved: false };
+  }
+}

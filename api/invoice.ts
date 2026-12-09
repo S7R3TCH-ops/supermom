@@ -4,7 +4,7 @@ import { buildInvoicePdfBuffer } from './_lib/invoicePdf.js';
 import { requireUser, canAccessBusiness } from './_lib/authGuard.js';
 import { decorateInvoiceWithBalances } from '../src/lib/invoiceBalances.js';
 import { logServerError } from './_lib/errorLog.js';
-import { APP_ORIGIN, invoiceViewUrl, normalizeRecipient, domainCanReceiveMail, safeAttachmentName, safeDisplayName, stripControl, buildInvoiceEmailText, formatServiceDates } from './_lib/invoiceEmail.js';
+import { APP_ORIGIN, invoiceViewUrl, normalizeRecipient, domainCanReceiveMail, safeAttachmentName, safeDisplayName, stripControl, buildInvoiceEmailText, formatServiceDate, formatServiceDates } from './_lib/invoiceEmail.js';
 import { isPeriodInvoice, monthLabel, invoiceFileLabel } from '../src/lib/periodInvoice.js';
 import { redactInvoiceServiceLocations } from '../src/lib/serviceLocation.js';
 
@@ -17,11 +17,12 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
-function brandedEmailHtml({ clientName, bizName, bizEmail, invoiceNumber, isReceipt, viewUrl, service }) {
+export function brandedEmailHtml({ clientName, bizName, bizEmail, invoiceNumber, isReceipt, viewUrl, service, dueDate = null }) {
   clientName   = escapeHtml(clientName);
   bizName      = escapeHtml(bizName);
   bizEmail     = escapeHtml(bizEmail);
   invoiceNumber = escapeHtml(invoiceNumber);
+  const dueText = !isReceipt && dueDate ? formatServiceDate(dueDate) : null;
   const pink  = '#FC4693';
   const cream = '#FFF9F5';
   const docLabel = isReceipt ? 'Receipt' : 'Invoice';
@@ -62,6 +63,7 @@ function brandedEmailHtml({ clientName, bizName, bizEmail, invoiceNumber, isRece
             <div style="font-size:18px;font-weight:600;color:#1a1a1a;">#${invoiceNumber}</div>
             ${service ? `<div style="font-size:10px;font-weight:700;color:#aaa;letter-spacing:1px;text-transform:uppercase;margin:14px 0 4px;">${escapeHtml(service.label)}</div>
             <div style="font-size:15px;font-weight:600;color:#1a1a1a;">${escapeHtml(service.text)}</div>` : ''}
+            ${dueText ? `<div style="font-size:13px;font-weight:600;color:#555;margin-top:8px;">Due: ${escapeHtml(dueText)}</div>` : ''}
           </div>
 
           ${isReceipt ? `
@@ -256,7 +258,7 @@ async function handleEmail(req, res) {
       bcc: gmailUser,
       subject: `${docLabel} #${stripControl(invoiceNumber)}${service ? ` (${service.text})` : ''} from ${safeDisplayName(bizName)}`,
       text: buildInvoiceEmailText({ clientName, bizName, bizEmail, invoiceNumber, isReceipt, viewUrl, service, dueDate: periodInvoice ? invoiceData.due_date : null }),
-      html: brandedEmailHtml({ clientName, bizName, bizEmail, invoiceNumber, isReceipt, viewUrl, service }),
+      html: brandedEmailHtml({ clientName, bizName, bizEmail, invoiceNumber, isReceipt, viewUrl, service, dueDate: periodInvoice ? invoiceData.due_date : null }),
       attachments: pdfBuffer ? [{
         filename: safeAttachmentName(clientLastName, docLabel, invoiceNumber),
         content: pdfBuffer,

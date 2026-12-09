@@ -45,6 +45,11 @@ function JobRow({ T, j, openJob, wrapUp = false }) {
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
           {j.time}
         </div>
+        {(j.serviceFor || j.billedTo) && (
+          <div style={{ fontFamily: T.font, fontSize: 11, color: T.inkMuted, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {j.serviceFor ? `for ${j.serviceFor}` : `Billed to ${j.billedTo}`}
+          </div>
+        )}
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 5 }}>
         <AmtCell amount={j.amt} size={14} />

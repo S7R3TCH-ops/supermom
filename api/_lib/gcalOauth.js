@@ -17,6 +17,11 @@ function signature(payload) {
   return crypto.createHmac('sha256', key).update(payload).digest();
 }
 
+/** The app's public address, where Google returns to. No trailing slash. */
+export function appBaseUrl() {
+  return (process.env.APP_BASE_URL || 'http://localhost:3000').replace(/[/]+$/, '');
+}
+
 function nonEmptyString(v) {
   return typeof v === 'string' && v.length > 0;
 }

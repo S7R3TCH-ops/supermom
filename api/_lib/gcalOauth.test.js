@@ -57,7 +57,7 @@ vi.mock('@supabase/supabase-js', () => ({
 
 const { default: login } = await import('../auth/google/login.js');
 const { default: callback } = await import('../auth/google/callback.js');
-const { signState, verifyState, STATE_TTL_SECONDS } = await import('./gcalOauth.js');
+const { signState, verifyState, appBaseUrl, STATE_TTL_SECONDS } = await import('./gcalOauth.js');
 
 const BIZ_A = 'biz-a';
 const BIZ_B = 'biz-b';
@@ -125,6 +125,11 @@ beforeEach(() => {
     'super-admin': { business_id: null, role: 'admin' },
   };
   authUsers = new Set([...Object.keys(profiles), 'no-profile']);
+});
+
+it('the app address never ends in a slash', () => {
+  vi.stubEnv('APP_BASE_URL', 'https://app.test/');
+  expect(appBaseUrl()).toBe('https://app.test');
 });
 
 describe('google login', () => {

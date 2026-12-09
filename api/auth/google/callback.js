@@ -1,7 +1,7 @@
 import { google } from 'googleapis';
 import { createClient } from '@supabase/supabase-js';
 import {
-  NONCE_COOKIE, canConnectCalendar, nonceCookie, safeEqual, settingsErrorUrl, verifyState,
+  NONCE_COOKIE, appBaseUrl, canConnectCalendar, nonceCookie, safeEqual, settingsErrorUrl, verifyState,
 } from '../../_lib/gcalOauth.js';
 
 const supabase = createClient(
@@ -40,7 +40,7 @@ async function stillAllowed(userId, businessId) {
 
 export default async function handler(req, res) {
   const { code, state, error: googleError } = req.query;
-  const base = process.env.APP_BASE_URL || 'http://localhost:3000';
+  const base = appBaseUrl();
   const fail = (message) => res.redirect(settingsErrorUrl(message));
 
   // The nonce is single use: clear it on every exit.

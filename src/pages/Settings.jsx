@@ -14,6 +14,7 @@ import { SectionLabel } from '../components/ui/typography';
 import WorkerCatalogSheet from '../components/sheets/WorkerCatalogSheet';
 import { triggerHaptic } from '../lib/haptics';
 import { requestGoogleConnectUrl } from '../lib/googleConnect';
+import { isStandalonePwa } from '../lib/pdfShare';
 
 function ToggleBtn({ show, onToggle }) {
   return (
@@ -724,6 +725,12 @@ export default function Settings() {
           {gcalExpired && (
             <div style={{ marginTop: 10, padding: '8px 10px', background: 'rgba(245,158,11,0.08)', borderRadius: 8, fontSize: 11, color: '#92400E', lineHeight: 1.5 }}>
               Calendar sync has stopped working. Tap Reconnect to restore it — your jobs won't sync until then.
+            </div>
+          )}
+          {/* iPhone home-screen app: Google may open in a separate browser view without this app's cookie. */}
+          {isStandalonePwa() && (
+            <div style={{ marginTop: 8, fontSize: 11, color: T.inkMuted, lineHeight: 1.5 }}>
+              If connecting doesn't finish here, open {window.location.host} in Safari, sign in, and connect from Settings there.
             </div>
           )}
         </div>

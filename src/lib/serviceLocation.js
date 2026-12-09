@@ -86,7 +86,7 @@ export function savedLocationLabel(loc) {
 /**
  * Service-location lines to print on an invoice/receipt (PDF + web, mirrored).
  * Only when the invoice's per-invoice switch (`show_service_address`, default off) is on.
- * Distinct addresses across the invoice's jobs, in job order; a job with no service
+ * Distinct addresses across the invoice's jobs, by job date; a job with no service
  * address of its own prints nothing. Address only: the private label ("Mom's house")
  * and the on-site contact never print.
  */
@@ -94,7 +94,9 @@ export function invoiceServiceLocations(invoice) {
   if (!invoice || !invoice.show_service_address) return [];
   const seen = new Set();
   const out = [];
-  for (const ij of invoice.invoice_jobs || []) {
+  const byDate = [...(invoice.invoice_jobs || [])]
+    .sort((a, b) => String(a?.jobs?.scheduled_date ?? '').localeCompare(String(b?.jobs?.scheduled_date ?? '')));
+  for (const ij of byDate) {
     const addr = serviceLocationAddress(ij?.jobs?.service_location);
     if (!addr || seen.has(addr)) continue;
     seen.add(addr);

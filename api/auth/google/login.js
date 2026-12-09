@@ -2,7 +2,7 @@ import { google } from 'googleapis';
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
 import { requireUser } from '../../_lib/authGuard.js';
-import { canConnectCalendar, nonceCookie, settingsErrorUrl, signState } from '../../_lib/gcalOauth.js';
+import { appBaseUrl, canConnectCalendar, nonceCookie, settingsErrorUrl, signState } from '../../_lib/gcalOauth.js';
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
@@ -38,7 +38,7 @@ export default async function handler(req, res) {
       return res.status(403).json({ error: 'Only the business owner can connect Google Calendar.' });
     }
 
-    const base = process.env.APP_BASE_URL || 'http://localhost:3000';
+    const base = appBaseUrl();
     // Google always returns to APP_BASE_URL, and the cookie belongs to the host serving this
     // request: from any other address the flow could never finish.
     const appHost = new URL(base).host;

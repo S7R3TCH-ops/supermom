@@ -185,11 +185,16 @@ export function buildLeaveBody({ clientName, startAt, leaveAt, driveSeconds, add
  * The alert always fires even with no note/balance — the body just becomes
  * the bare "Scheduled to finish at X." time cue (§3).
  */
-export function buildWrapupBody({ clientName, endAt, pendingNote, pendingNoteSourceJobId, jobId, jobNotes, balance }) {
+export function buildWrapupBody({ clientName, endAt, pendingNote, pendingNoteSourceJobId, jobId, jobNotes, balance, workerNames = [] }) {
   const endLabel = formatTorontoTime(endAt);
   const title = `Wrapping up at ${clientName || 'the job'}'s — ends ${endLabel}`;
 
   const lines = [];
+
+  const helpers = (workerNames ?? []).map(n => String(n ?? '').trim()).filter(Boolean);
+  if (helpers.length > 0) {
+    lines.push(`Assigned: ${helpers.join(', ')}`);
+  }
 
   // Source 1: unconsumed carried note. `!== jobId` exclusion only matters
   // post-completion in practice (this sweep only ever evaluates Scheduled

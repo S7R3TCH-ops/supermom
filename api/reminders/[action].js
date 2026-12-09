@@ -17,6 +17,7 @@ import { createClient } from '@supabase/supabase-js';
 import webpush from 'web-push';
 import { requireUser } from '../_lib/authGuard.js';
 import { isBilledElsewhere } from '../../src/lib/billTo.js';
+import { ownerAttends } from '../../src/lib/jobOwner.js';
 import { serviceLocationAddress } from '../../src/lib/serviceLocation.js';
 import { logServerError } from '../_lib/errorLog.js';
 import { torontoDateStr, torontoToUtc } from '../_lib/torontoTime.js';
@@ -147,7 +148,44 @@ async function dispatchPush(sb, { businessId, jobId, kind, title, body, url, pus
 
 // ── sweep ────────────────────────────────────────────────────────────────
 
-async function runPushSweep(sb) {
+// Two plain queries (job_workers then workers), both scoped to business_id,
+// no PostgREST embeds. Fail-open on error: returns {} so leave alerts still
+// behave as today instead of silently dropping on a transient lookup failure.
+async function loadWorkersByJob(sb, businessId, jobIds) {
+  if (!jobIds.length) return {};
+  try {
+    const { data: assigns, error: aErr } = await sb
+      .from('job_workers')
+      .select('job_id, worker_id')
+      .eq('business_id', businessId)
+      .in('job_id', jobIds);
+    if (aErr) throw new Error(aErr.message);
+    const workerIds = [...new Set((assigns ?? []).map(a => a.worker_id).filter(Boolean))];
+    if (!workerIds.length) return {};
+    const { data: ws, error: wErr } = await sb
+      .from('workers')
+      .select('id, name, person_type')
+      .eq('business_id', businessId)
+      .in('id', workerIds);
+    if (wErr) throw new Error(wErr.message);
+    const byId = new Map((ws ?? []).map(w => [w.id, w]));
+    const byJob = {};
+    for (const a of assigns ?? []) {
+      const w = byId.get(a.worker_id);
+      (byJob[a.job_id] ??= []).push({
+        worker_id: a.worker_id,
+        name: w ? String(w.name ?? '').trim() : '',
+        person_type: w?.person_type ?? null,
+      });
+    }
+    return byJob;
+  } catch (err) {
+    console.error(`[reminders] worker lookup failed for business ${businessId} (fail-open):`, err);
+    return {};
+  }
+}
+
+export async function runPushSweep(sb) {
   // Fail closed BEFORE touching any business — if this ran per-candidate
   // instead, a misconfigured deploy would claim (and permanently burn) every
   // alert's push_log dedupe row without ever sending it, since
@@ -188,7 +226,7 @@ async function runPushSweep(sb) {
     const { data: jobs, error: jobsErr } = await sb
       .from('jobs')
       .select(`
-        id, client_id, bill_to_client_id, service_location, scheduled_date, scheduled_time, estimated_hours, job_notes, ai_context,
+        id, client_id, bill_to_client_id, service_location, scheduled_date, scheduled_time, estimated_hours, job_notes, ai_context, owner_attending,
         clients!jobs_client_id_fkey(first_name, last_name, street, city, province, postal_code, pending_note, pending_note_source_job_id)
       `)
       .eq('business_id', biz.id)
@@ -237,9 +275,13 @@ async function runPushSweep(sb) {
       }
     }
 
+    const workersByJob = await loadWorkersByJob(sb, biz.id, jobs.map(j => j.id));
+
     for (const job of jobs) {
       const client = job.clients ?? {};
       const clientName = clientDisplayName(client);
+      const assignedWorkers = workersByJob[job.id] ?? [];
+      const jobWithWorkers = { ...job, workers: assignedWorkers };
       const startAt = torontoToUtc(job.scheduled_date, job.scheduled_time);
       if (!startAt) continue;
       const driveSeconds = resolveDriveSeconds(job.ai_context, now);
@@ -247,8 +289,8 @@ async function runPushSweep(sb) {
       const gateLeaveAt = computeLeaveAt(startAt, resolveDriveSeconds(job.ai_context, now, { liveAllowed: false }));
       const endAt = computeEndAt(startAt, job.estimated_hours);
 
-      // Leave alert
-      if (isLeaveDue({ now, startAt, leaveAt, gateLeaveAt })) {
+      // Leave alert — skip for helper-only jobs (fail-open if worker lookup failed).
+      if (ownerAttends(jobWithWorkers) && isLeaveDue({ now, startAt, leaveAt, gateLeaveAt })) {
         candidateCount += 1;
         const { title, body } = buildLeaveBody({
           clientName, startAt, leaveAt, driveSeconds, address: serviceLocationAddress(job.service_location) || clientAddress(client),
@@ -275,6 +317,7 @@ async function runPushSweep(sb) {
           clientName, endAt,
           pendingNote: client.pending_note, pendingNoteSourceJobId: client.pending_note_source_job_id,
           jobId: job.id, jobNotes: job.job_notes, balance,
+          workerNames: assignedWorkers.map(w => w.name).filter(Boolean),
         });
         const pushLogId = await claimPushLog(sb, {
           businessId: biz.id, jobId: job.id, kind: 'wrapup', jobStartAt: startAt.toISOString(), title, body,

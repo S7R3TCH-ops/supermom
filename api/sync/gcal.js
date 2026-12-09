@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { formatPhone } from '../_lib/phone.js';
 import { serviceLocationAddress, serviceContactLine, hasServiceAddress } from '../../src/lib/serviceLocation.js';
 import { getWorkerLabel } from '../../src/lib/labels.js';
+import { ownerAttends } from '../../src/lib/jobOwner.js';
 import { logServerError } from '../_lib/errorLog.js';
 
 const supabase = createClient(
@@ -64,7 +65,7 @@ async function loadAssignedWorkers(job) {
       .eq('business_id', job.business_id);
     if (aErr) throw new Error(aErr.message);
     const ids = (assigns || []).map((a) => a.worker_id).filter(Boolean);
-    if (!ids.length) return [];
+    if (!ids.length) return { workers: [], ownerName: null };
     const { data: ws, error: wErr } = await supabase
       .from('workers')
       .select('id, name, person_type')
@@ -73,15 +74,19 @@ async function loadAssignedWorkers(job) {
     if (wErr) throw new Error(wErr.message);
     const byId = new Map((ws || []).map((w) => [w.id, w]));
     const workers = ids.map((id) => byId.get(id)).filter((w) => w && String(w.name || '').trim());
-    if (!workers.length) return [];
+    if (!workers.length) return { workers: [], ownerName: null };
     const { data: biz, error: bErr } = await supabase
       .from('businesses')
-      .select('ai_profile')
+      .select('ai_profile, owner_name')
       .eq('id', job.business_id)
       .maybeSingle();
     // A missing business row only costs the custom labels (defaults apply).
     if (bErr) console.error(`GCal: business label lookup failed for job ${job.id}:`, bErr.message);
-    return workers.map((w) => ({ name: String(w.name).trim(), label: getWorkerLabel(biz, w.person_type) }));
+    const ownerName = String(biz?.owner_name || '').trim() || null;
+    return {
+      workers: workers.map((w) => ({ id: w.id, name: String(w.name).trim(), label: getWorkerLabel(biz, w.person_type) })),
+      ownerName,
+    };
   } catch (err) {
     console.error(`GCal: worker lookup failed for job ${job.id}:`, err);
     await logServerError({
@@ -90,7 +95,7 @@ async function loadAssignedWorkers(job) {
       context: { jobId: job.id },
       businessId: job.business_id ?? null,
     });
-    return [];
+    return { workers: [], ownerName: null };
   }
 }
 
@@ -149,7 +154,7 @@ export default async function handler(req, res) {
 
     // 4. Map Job to GCal Event
     const clientName = [job.clients.first_name, job.clients.last_name].filter(Boolean).join(' ');
-    const assigned = await loadAssignedWorkers(job);
+    const { workers: assigned, ownerName } = await loadAssignedWorkers(job);
     const summary = `${job.service_name} - ${clientName}${assigned.length ? ` (${assigned.map((w) => w.name).join(', ')})` : ''}`;
 
     const descLines = [];
@@ -157,7 +162,13 @@ export default async function handler(req, res) {
     if (clientName)       descLines.push(`Client: ${clientName}`);
     if (job.clients.phone) descLines.push(`Phone: ${formatPhone(job.clients.phone)}`);
     if (job.clients.email) descLines.push(`Email: ${job.clients.email}`);
-    for (const w of assigned) descLines.push(`${w.label}: ${w.name}`);
+    const ownerAlsoGoing = assigned.length > 0 && ownerAttends({ ...job, workers: assigned.map((w) => ({ worker_id: w.id })) });
+    const goingSuffix = ownerAlsoGoing
+      ? (ownerName ? ` (and ${ownerName}'s going too)` : ' (+ owner)')
+      : '';
+    assigned.forEach((w, idx) => {
+      descLines.push(`${w.label}: ${w.name}${idx === assigned.length - 1 ? goingSuffix : ''}`);
+    });
     const svcLoc = job.service_location || null;
     if (hasServiceAddress(svcLoc) && svcLoc.label) descLines.push(`Service location: ${svcLoc.label}`);
     const onSite = serviceContactLine(svcLoc ? { contact_name: svcLoc.contact_name, contact_phone: svcLoc.contact_phone && formatPhone(svcLoc.contact_phone) } : null);

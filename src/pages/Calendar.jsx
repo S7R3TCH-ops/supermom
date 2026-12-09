@@ -110,6 +110,8 @@ function enrichDisplayJobs(displayJobs, clientLookup) {
         ...j,
         client: c ? { name: c.name, init: c.init, color: c.color, address: c.address } : null,
         service: { label: j.service_name || '—' },
+        // Where the work happens (the job's service location, else the client's address).
+        address: j.address || (c ? c.address : '') || '',
         start, end, paid, isPartial, isUnpaidCompleted, isCancelled
       };
     })
@@ -691,10 +693,10 @@ const AgendaCard = memo(function AgendaCard({ T, mode, privacyOn, job, isNext, i
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
             {fmtTimeRange(job.start, job.end)}
           </div>
-          {job.client?.address && (
+          {job.address && (
             <div style={{ fontFamily: T.font, fontSize: 11, fontWeight: 500, color: T.inkMuted, marginTop: 2, display: 'flex', alignItems: 'center', gap: 4 }}>
               <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
-              {job.client.address.split(',')[0]}
+              {job.address.split(',')[0]}
             </div>
           )}
         </div>
@@ -725,11 +727,11 @@ const AgendaCard = memo(function AgendaCard({ T, mode, privacyOn, job, isNext, i
             background: b.bg, color: b.fg,
           }}>{b.text}</span>
         ))}
-        {job.client?.address && (
+        {job.address && (
           <button
             type="button"
-            onClick={(e) => { e.stopPropagation(); window.open(getNavigationUrl(job.client.address), '_blank'); }}
-            aria-label={`Get directions to ${job.client.address}`}
+            onClick={(e) => { e.stopPropagation(); window.open(getNavigationUrl(job.address), '_blank'); }}
+            aria-label={`Get directions to ${job.address}`}
             style={{
               marginLeft: badges.length > 0 ? 4 : 0, fontFamily: T.font, fontSize: 9, fontWeight: 700,
               letterSpacing: '0.4px', textTransform: 'uppercase',

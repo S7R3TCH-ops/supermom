@@ -11,7 +11,7 @@ import { MONEY_FIELDS } from '../lib/jobDraftPolicy';
 import { composeTorontoISO as _composeTorontoISO } from '../lib/dateUtils';
 import { billingClientId, isBilledElsewhere, billedToFilter, servedOrBilledFilter, normalizeBillTo, billToChangeBlocker } from '../lib/billTo';
 import { monthLabel } from '../lib/periodInvoice';
-import { normalizeServiceLocation } from '../lib/serviceLocation';
+import { normalizeServiceLocation, serviceLocationAddress } from '../lib/serviceLocation';
 import { setJobWorkers, markJobWorkerPaid, fetchJobWorkers, fetchJobWorkersForJobs } from './jobWorkersRepo';
 import { getClientCreditBalance, getJobIssuedCredit, applyCredit, issueCredit, moveCreditBackFromJob } from './creditsRepo';
 import { logClientError } from '../lib/errorTracking';
@@ -409,6 +409,14 @@ export async function updateJob(id, patch, seriesAction = 'this') {
     if (aiContextPatch) {
       jobPatch.ai_context = { ...(tj.ai_context || {}), ...aiContextPatch };
     }
+    // A moved service address invalidates this visit's cached drive time to it. drive_to* are
+    // per-visit keys that never propagate, so each target is stripped here (the edited visit
+    // included). Unchanged address: keep the cache (a recompute is a paid Maps call).
+    if ('service_location' in seriesPatchBase
+      && serviceLocationAddress(seriesPatchBase.service_location) !== serviceLocationAddress(tj.service_location)) {
+      const { drive_to: _d, drive_to_live: _dl, ...rest } = jobPatch.ai_context ?? tj.ai_context ?? {};
+      jobPatch.ai_context = rest;
+    }
     const { data: updated, error: upErr } = await supabase
       .from('jobs')
       .update(jobPatch)
@@ -428,8 +436,12 @@ export async function updateJob(id, patch, seriesAction = 'this') {
       : setJobWorkers(j.id, businessId, [])));
   }
 
-  // Sync affected jobs (limited to avoid blast)
-  await Promise.allSettled(data.slice(0, 5).map(j => triggerGCalSync(j.id, 'upsert')));
+  // Sync every affected visit, in date order. The first batch is awaited (the next visit
+  // is what Sandra looks at); the rest continue in the background so the UI isn't held.
+  // triggerGCalSync never throws; the .catch is a belt-and-braces guard on the chain.
+  const { first: gcalFirst, tail: gcalTail } = syncJobsToGCal(data);
+  gcalTail.catch(e => logClientError(e, { source: 'updateJob:series:gcal-tail' }));
+  await gcalFirst;
 
   // Update the template itself if 'all'
   if (seriesAction === 'all') {
@@ -1253,6 +1265,21 @@ function triggerLearningEnrichment(clientId) {
       body: JSON.stringify({ clientId }),
     }))
     .catch(err => console.error('Learning enrichment error:', err));
+}
+
+// Upserts the given jobs to Google Calendar in date order, GCAL_BATCH at a time (each call is a
+// Vercel function + Google round trip, so they are not all fired at once). `first` settles when
+// the first batch is done; `tail` when every batch is. Neither ever rejects on a sync failure
+// (triggerGCalSync logs it), so callers can await `first` and let `tail` run on.
+const GCAL_BATCH = 4;
+function syncJobsToGCal(jobs) {
+  const ordered = [...jobs].sort((a, b) => String(a.scheduled_date ?? '').localeCompare(String(b.scheduled_date ?? '')));
+  const batches = [];
+  for (let i = 0; i < ordered.length; i += GCAL_BATCH) batches.push(ordered.slice(i, i + GCAL_BATCH));
+  const run = (batch) => Promise.allSettled(batch.map(j => triggerGCalSync(j.id, 'upsert')));
+  const first = batches.length ? run(batches[0]) : Promise.resolve();
+  const tail = first.then(async () => { for (const batch of batches.slice(1)) await run(batch); });
+  return { first, tail };
 }
 
 async function triggerGCalSync(jobId, action = 'upsert') {

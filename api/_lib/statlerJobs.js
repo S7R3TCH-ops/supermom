@@ -10,6 +10,7 @@
 
 import { computeMoney, buildHoursPatch } from './jobMoney.js';
 import { formatPhone } from './phone.js';
+import { serviceLocationAddress, hasServiceLocation } from '../../src/lib/serviceLocation.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -44,7 +45,7 @@ export async function getJobDetail(supabase, businessId, jobId) {
     .select(
       'id, client_id, bill_to_client_id, template_id, service_name, scheduled_date, scheduled_time, job_status, payment_status, ' +
         'pricing_type, flat_rate, estimated_hours, actual_duration, additional_costs_json, additional_cost, ' +
-        'additional_cost_notes, tax_enabled, total_amount, job_notes, completion_notes, ' +
+        'additional_cost_notes, tax_enabled, total_amount, job_notes, completion_notes, service_location, ' +
         'clients!jobs_client_id_fkey(first_name, last_name, phone, phone2, email, street, city, province, postal_code, access_info, notes)',
     )
     .eq('business_id', businessId)
@@ -94,6 +95,19 @@ export async function getJobDetail(supabase, businessId, jobId) {
   const money = computeMoney(job, biz, hours);
   const hourly = job.pricing_type === 'Hourly';
   const c = job.clients || {};
+  // Where the visit really is. A job's own service location (second property, relative's house,
+  // a company site) wins over the client's home address; the on-site contact is who lets her in.
+  const loc = job.service_location;
+  const svcAddress = serviceLocationAddress(loc) || null;
+  const serviceLocation = hasServiceLocation(loc)
+    ? {
+        label: trim(loc.label) || null,
+        address: svcAddress,
+        on_site_contact: trim(loc.contact_name) || trim(loc.contact_phone)
+          ? { name: trim(loc.contact_name) || null, phone: formatPhone(loc.contact_phone) || null }
+          : null,
+      }
+    : null;
 
   return {
     status: 200,
@@ -116,6 +130,11 @@ export async function getJobDetail(supabase, businessId, jobId) {
         notes: job.job_notes || null,
         completion_notes: job.completion_notes || null,
         workers,
+        // The place of THIS visit: the service address when the job has one, else the client's.
+        visit_address: svcAddress || addressOf(c),
+        // Only present when the job has its own location and/or an on-site contact. Separate
+        // from client.address below, which is always the client's own home.
+        service_location: serviceLocation,
         part_of_recurring_series: !!job.template_id,
       },
       client: {

@@ -1,14 +1,16 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useAppTheme } from '../context/AppThemeContext';
-import { useJobs } from '../data/useData';
+import { useJobs, useBusiness } from '../data/useData';
 import { useJobDetailSheet } from '../context/JobDetailSheetContext';
 import { EmptySchedule } from '../components/ui/Illustrations';
 import OfflineMessage from '../components/ui/OfflineMessage';
 import WeekStrip from '../components/ui/WeekStrip';
+import WorkerStatusLine from '../components/ui/WorkerStatusLine';
 import { getNavigationUrl } from '../lib/maps';
 import { useDaySwipeGesture } from '../hooks/useDaySwipeGesture';
 import { fmtMoney } from '../lib/money';
 import { isWrapUpDue } from '../lib/wrapUp';
+import { findSameDayConflicts } from '../lib/calendarConflicts';
 
 // Real "now" — was previously a hard-coded prototype anchor.
 const NOW = () => new Date();
@@ -117,21 +119,6 @@ function enrichDisplayJobs(displayJobs, clientLookup) {
     })
     .filter(j => !Number.isNaN(j.start.getTime()))
     .sort((a, b) => a.start - b.start);
-}
-
-// Returns [{a, b, minutes, driveMin}] for consecutive-same-day jobs where free
-// time (gap minus known drive) is < 15 min, or gap < 60 when drive is unknown.
-function findSameDayConflicts(jobsOnDay) {
-  const out = [];
-  for (let i = 0; i < jobsOnDay.length - 1; i++) {
-    const a = jobsOnDay[i], b = jobsOnDay[i + 1];
-    const gapMin = Math.round((b.start - a.end) / 60000);
-    if (gapMin < 0) continue;
-    const driveMin = Math.round((b.raw?.ai_context?.drive_to?.durationValue ?? 0) / 60);
-    const threshold = driveMin > 0 ? driveMin + 15 : 60;
-    if (gapMin < threshold) out.push({ a, b, minutes: gapMin, driveMin });
-  }
-  return out;
 }
 
 export default function Calendar() {
@@ -375,6 +362,7 @@ export default function Calendar() {
 /* ------------------------------ AGENDA VIEW ------------------------------ */
 
 function AgendaView({ T, mode, privacyOn, allJobs, nextUpcoming, onJobPress, dayFilter, onClearFilter, onSetFilter, onSwipeDay, weekStart, loading }) {
+  const { business } = useBusiness();
   const { containerRef, liveOffset, isSnapping, handlers } = useDaySwipeGesture(onSwipeDay);
   const grouped = useMemo(() => {
     const weekStartKey = torontoDateKey(weekStart);
@@ -565,6 +553,7 @@ function AgendaView({ T, mode, privacyOn, allJobs, nextUpcoming, onJobPress, day
                 <AgendaCard
                   key={j.id}
                   T={T} mode={mode} privacyOn={privacyOn}
+                  business={business}
                   job={j}
                   isNext={isNext}
                   isNow={isNow}
@@ -582,7 +571,7 @@ function AgendaView({ T, mode, privacyOn, allJobs, nextUpcoming, onJobPress, day
   );
 }
 
-const AgendaCard = memo(function AgendaCard({ T, mode, privacyOn, job, isNext, isNow, needsWrapUp, conflict, onPress }) {
+const AgendaCard = memo(function AgendaCard({ T, mode, privacyOn, business, job, isNext, isNow, needsWrapUp, conflict, onPress }) {
   const paid = job.paid;
   const isPartial = job.isPartial;
   const isUnpaidCompleted = job.isUnpaidCompleted;
@@ -699,6 +688,7 @@ const AgendaCard = memo(function AgendaCard({ T, mode, privacyOn, job, isNext, i
               {job.address.split(',')[0]}
             </div>
           )}
+          <WorkerStatusLine job={job} business={business} T={T} />
         </div>
         <div style={{ flexShrink: 0, textAlign: 'right' }}>
           <div style={{ fontFamily: T.serif, fontSize: 16, fontWeight: 600, color: isUnpaidCompleted && !billedAway ? S.text : T.ink, fontVariantNumeric: 'tabular-nums' }}>

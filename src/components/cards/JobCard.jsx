@@ -1,7 +1,7 @@
 import { fmtTimeRange, dateBrief } from '../../lib/dateUtils';
 import { useBusiness } from '../../data/useData';
-import { getWorkerLabel } from '../../lib/labels';
 import NoteCallout from '../ui/NoteCallout';
+import WorkerStatusLine from '../ui/WorkerStatusLine';
 import { isNoteOpen, isNoteDone } from '../../lib/noteState';
 import { fmtMoney } from '../../lib/money';
 
@@ -125,18 +125,7 @@ export default function JobCard({
       </div>
 
       {/* Worker */}
-      {j.worker_name && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 2, flexWrap: 'wrap' }}>
-          <span style={{ fontSize: 10.5, color: mutedColor, fontFamily: T.font }}>
-            {getWorkerLabel(business, j.assignee_type)}: {j.worker_name}
-          </span>
-          {isPaid && Number(j.worker_pay) > 0 && !j.worker_paid && (
-            <span style={{ fontSize: 8.5, fontWeight: 700, padding: '1px 5px', borderRadius: 4, background: T.status.attention.pill, color: T.status.attention.text, textTransform: 'uppercase', letterSpacing: '0.3px', flexShrink: 0 }}>
-              $ Unpaid
-            </span>
-          )}
-        </div>
-      )}
+      <WorkerStatusLine job={j} business={business} T={T} onSolid={isOwing} color={mutedColor} />
 
       {/* Overpaid → credit issued */}
       {Number(j.issued_credit) > 0.009 && (

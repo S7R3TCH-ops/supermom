@@ -92,6 +92,8 @@ export interface UpcomingJobItem {
   workers: JobWorkerRow[];
   worker_id: string | null;
   worker_name: string | null;
+  worker_pay: number | null;
+  worker_paid: boolean;
   assignee_type: string | null;
   billedTo: string | null;
   serviceFor: string | null;
@@ -109,6 +111,8 @@ export interface HistoryJobItem {
   workers: JobWorkerRow[];
   worker_id: string | null;
   worker_name: string | null;
+  worker_pay: number | null;
+  worker_paid: boolean;
   assignee_type: string | null;
   /** Company this visit is billed to (shown on the service client's profile). */
   billedTo: string | null;
@@ -250,6 +254,8 @@ function toUpcomingItem(j: JobInput & Record<string, unknown>): Omit<UpcomingJob
     workers,
     worker_id: (j?.worker_id as string) ?? null,
     worker_name: (j?.worker_name as string) ?? null,
+    worker_pay: (j?.worker_pay as number) ?? null,
+    worker_paid: !!j?.worker_paid,
     assignee_type: (j?.assignee_type as string) ?? null,
   };
 }

@@ -8,7 +8,8 @@ import { useToast } from '../context/ToastContext';
 import AmtCell from '../components/ui/AmtCell';
 import { formatPhone } from '../lib/phone';
 import { Title, Subheading, Text, Caption, SectionLabel } from '../components/ui/typography';
-import { useClient, useClientInvoices, notifyDataChanged, useAiEnabled } from '../data/useData';
+import { useClient, useClientInvoices, useBusiness, notifyDataChanged, useAiEnabled } from '../data/useData';
+import WorkerStatusLine from '../components/ui/WorkerStatusLine';
 import { updateClient, softDeleteClient, hardDeleteClient, setPendingNote } from '../data/clientsRepo';
 import { archiveClientJobs } from '../data/jobsRepo';
 import { getClientCreditBalance, getClientCreditHistory } from '../data/creditsRepo';
@@ -24,7 +25,7 @@ function formatDate(dateStr) {
 
 // One job row in the Upcoming / Needs-wrap-up lists. wrapUp swaps the "Scheduled"
 // pill for an attention-coloured "Needs wrap-up" one (job is past-dated, not upcoming).
-function JobRow({ T, j, openJob, wrapUp = false }) {
+function JobRow({ T, business, j, openJob, wrapUp = false }) {
   return (
     <button type="button" onClick={() => openJob(j.id)} style={{
       background: T.card, border: `1.5px solid ${T.cardBorder}`,
@@ -50,6 +51,7 @@ function JobRow({ T, j, openJob, wrapUp = false }) {
             {j.serviceFor ? `for ${j.serviceFor}` : `Billed to ${j.billedTo}`}
           </div>
         )}
+        <WorkerStatusLine job={j} business={business} T={T} />
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 5 }}>
         <AmtCell amount={j.amt} size={14} />
@@ -72,6 +74,7 @@ export default function ClientProfile() {
   const { open: openEditClient } = useEditClientSheet();
   const toast = useToast();
   const { client, raw, loading, error, refresh } = useClient(id);
+  const { business } = useBusiness();
   const { invoices: clientInvoices } = useClientInvoices(id);
   const aiEnabled = useAiEnabled();
 
@@ -600,7 +603,7 @@ export default function ClientProfile() {
           <>
             <SectionLabel>Needs wrap-up</SectionLabel>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14 }}>
-              {client.needsWrapUp.map((j) => <JobRow key={j.id} T={T} j={j} openJob={openJob} wrapUp />)}
+              {client.needsWrapUp.map((j) => <JobRow key={j.id} T={T} business={business} j={j} openJob={openJob} wrapUp />)}
             </div>
           </>
         )}
@@ -626,7 +629,7 @@ export default function ClientProfile() {
                 }}>Book now</button>
             </div>
           ) : (
-            client.upcoming.map((j) => <JobRow key={j.id} T={T} j={j} openJob={openJob} />)
+            client.upcoming.map((j) => <JobRow key={j.id} T={T} business={business} j={j} openJob={openJob} />)
           )}
         </div>
 
@@ -690,6 +693,7 @@ export default function ClientProfile() {
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontFamily: T.serif, fontSize: 13.5, fontWeight: 500, color: T.ink, letterSpacing: '-0.2px' }}>{h.service}</div>
                   <div style={{ fontFamily: T.font, fontSize: 10.5, color: T.inkMuted, marginTop: 2 }}>{h.duration}{h.serviceFor ? ` · for ${h.serviceFor}` : ''}</div>
+                  <WorkerStatusLine job={h} business={business} T={T} />
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
                   <AmtCell amount={privacyOn ? '•••' : h.amt} size={13} color={h.status === 'paid' || h.status === 'billed' ? T.ink : h.status === 'partial' ? T.amberFg : T.pink} />

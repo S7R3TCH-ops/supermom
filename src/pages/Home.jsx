@@ -22,7 +22,7 @@ import { useKeyboardFocus } from '../hooks/useKeyboardFocus';
 import { usePushSubscription } from '../hooks/usePushSubscription';
 import { sameDay, getWeekRange, fmtTime12, dateBrief, fmtDuration, computeArrivalMs } from '../lib/dateUtils';
 import { computeJobTotal } from '../lib/financialMath';
-import { getWorkerLabel } from '../lib/labels';
+import WorkerStatusLine from '../components/ui/WorkerStatusLine';
 import { freshLiveDrives, addressSnapshot, anyAddressChanged } from '../lib/liveDrives';
 import OfflineMessage from '../components/ui/OfflineMessage';
 import JobCard from '../components/cards/JobCard';
@@ -1034,9 +1034,7 @@ export default function Home() {
                               <div style={{ fontSize: 13, fontWeight: 700, color: DEEP_ROSE, textTransform: 'uppercase', letterSpacing: '0.5px', marginTop: 3 }}>
                                 {next.service_name}
                               </div>
-                              {next.worker_name && (
-                                <div style={{ fontSize: 11, color: T.inkMuted, marginTop: 3 }}>{getWorkerLabel(business, next.assignee_type)}: {next.worker_name}</div>
-                              )}
+                              <WorkerStatusLine job={next} business={business} T={T} style={{ fontSize: 11, marginTop: 3 }} />
                             </div>
                             <div style={{ flexShrink: 0, textAlign: 'right' }}>
                               <div style={{ fontSize: 17, fontWeight: 700, color: DEEP_ROSE, fontFamily: T.font, letterSpacing: '-0.5px', lineHeight: 1.2, whiteSpace: 'nowrap' }}>

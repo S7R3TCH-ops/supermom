@@ -20,6 +20,7 @@ import NewClientSheet from './NewClientSheet';
 import { calculateEstimatedDuration } from '../../data/ai';
 import { fetchSmartDurationEstimate } from '../../data/ai';
 import { getWorkerLabel } from '../../lib/labels';
+import { ownerAttendingValueForSave } from '../../lib/jobOwner';
 import { DEFAULT_HOME_ADDRESS } from '../../lib/maps';
 import { buildFinancialPatch } from '../../lib/jobDraftPolicy';
 import { useKeyboardFocus } from '../../hooks/useKeyboardFocus';
@@ -158,6 +159,7 @@ export default function NewJobSheet({ prefillClientId, prefillData, onClose }) {
   const [pastConfirmed, setPastConfirmed] = useState(false);
   const [workerId, setWorkerId] = useState(null);
   const [workerPay, setWorkerPay] = useState('');
+  const [ownerAttending, setOwnerAttending] = useState(false);
   const [driveTime, setDriveTime] = useState(null);
   const [driveTimeLoading, setDriveTimeLoading] = useState(false);
   const [taxEnabled, setTaxEnabled] = useState(false);
@@ -201,8 +203,11 @@ export default function NewJobSheet({ prefillClientId, prefillData, onClose }) {
   }, [scheduledISO]);
   const conflicts = useMemo(() => {
     if (!scheduledISO) return [];
-    return findConflicts(jobRows, scheduledISO, duration, 60);
-  }, [jobRows, scheduledISO, duration]);
+    return findConflicts(jobRows, scheduledISO, duration, 60, {
+      worker_id: workerId || null,
+      owner_attending: ownerAttendingValueForSave(Boolean(workerId), ownerAttending),
+    });
+  }, [jobRows, scheduledISO, duration, workerId, ownerAttending]);
 
   // Most common scheduled_time from this client's past jobs
   const suggestedTime = useMemo(() => {
@@ -322,6 +327,7 @@ export default function NewJobSheet({ prefillClientId, prefillData, onClose }) {
         job_notes: bookingNotes,
         worker_id: workerId || null,
         worker_pay: workerId && workerPay !== '' ? Number(workerPay) : null,
+        owner_attending: ownerAttendingValueForSave(Boolean(workerId), ownerAttending),
         ...buildFinancialPatch({
           pricing_type: pricingType,
           rate: serviceRate,
@@ -442,6 +448,8 @@ export default function NewJobSheet({ prefillClientId, prefillData, onClose }) {
               setWorkerId={setWorkerId}
               workerPay={workerPay}
               setWorkerPay={setWorkerPay}
+              ownerAttending={ownerAttending}
+              setOwnerAttending={setOwnerAttending}
               taxEnabled={taxEnabled}
               setTaxEnabled={setTaxEnabled}
               T={T}
@@ -468,6 +476,7 @@ export default function NewJobSheet({ prefillClientId, prefillData, onClose }) {
               workers={workerOptions}
               workerId={workerId}
               workerPay={workerPay}
+              ownerAttending={ownerAttending}
               taxEnabled={taxEnabled}
               driveTime={driveTime}
               driveTimeLoading={driveTimeLoading}
@@ -638,7 +647,7 @@ function Step2What({
   recurrence, setRecurrence, notes, setNotes, notesCarried, setNotesCarried,
   aiDuration, aiLoading, aiReason, suggestedTime,
   business, customPrice, setCustomPrice, additionalCosts, setAdditionalCosts,
-  workers, workerId, setWorkerId, workerPay, setWorkerPay,
+  workers, workerId, setWorkerId, workerPay, setWorkerPay, ownerAttending, setOwnerAttending,
   taxEnabled, setTaxEnabled,
   T
 }) {
@@ -978,7 +987,7 @@ function Step2What({
             onChange={e => {
               const wid = e.target.value || null;
               setWorkerId(wid);
-              if (!wid) { setWorkerPay(''); return; }
+              if (!wid) { setWorkerPay(''); setOwnerAttending(false); return; }
               const w = workers.find(x => x.id === wid);
               if (w?.skills?.length > 0) {
                 const svcName = (selectedSvc?.name || '').toLowerCase();
@@ -1009,6 +1018,24 @@ function Step2What({
             )}
           </select>
           {workerId && (
+            <label style={{
+              marginTop: 8, minHeight: 44, padding: '8px 12px', borderRadius: 10,
+              background: T.card, border: `1px solid ${ownerAttending ? T.pink : T.cardBorder}`,
+              display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer',
+              boxSizing: 'border-box',
+            }}>
+              <input
+                type="checkbox"
+                checked={ownerAttending}
+                onChange={e => setOwnerAttending(e.target.checked)}
+                style={{ width: 18, height: 18, accentColor: T.pink, flexShrink: 0 }}
+              />
+              <span style={{ fontFamily: T.font, fontSize: 13, fontWeight: 600, color: T.ink }}>
+                I'm going too
+              </span>
+            </label>
+          )}
+          {workerId && (
             <div style={{ marginTop: 8, position: 'relative' }}>
               <span style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: T.inkMuted, fontSize: 13 }}>$</span>
               <input
@@ -1034,7 +1061,7 @@ function Step3Review({
   business, conflicts = [], takingChances, setTakingChances,
   isPastBooking, pastConfirmed, setPastConfirmed,
   customPrice, additionalCosts,
-  workers, workerId, workerPay,
+  workers, workerId, workerPay, ownerAttending,
   taxEnabled,
   driveTime, driveTimeLoading, serviceLocation,
   T
@@ -1121,7 +1148,7 @@ function Step3Review({
                 Assigned {getWorkerLabel(business, assignedWorker.person_type)}
               </div>
               <div style={{ fontFamily: T.serif, fontSize: 14, fontWeight: 500, color: 'white' }}>
-                {assignedWorker.name}
+                {assignedWorker.name}{ownerAttending ? ' + you' : ''}
                 {workerPay !== '' && workerPay != null && (
                   <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)', fontFamily: 'var(--font-ui)', fontWeight: 400, marginLeft: 6 }}>· ${Number(workerPay).toFixed(0)} pay</span>
                 )}
@@ -1185,7 +1212,23 @@ function Step3Review({
             <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--amber-text)' }}>Scheduling Conflict</div>
           </div>
           <div style={{ fontSize: 12, color: 'var(--amber-text)', opacity: 0.9, lineHeight: 1.4 }}>
-            Another mission overlaps or is too close to this time. You may not have enough travel time between them.
+            {(() => {
+              const ownerClashes = conflicts.some(c => c.conflictOwner);
+              const workerNames = [...new Set(conflicts.flatMap(c => c.conflictWorkerNames || []))];
+              if (ownerClashes && workerNames.length > 0) {
+                return `Your schedule and ${workerNames.join(', ')}'s schedule clash with another booking at this time.`;
+              }
+              if (ownerClashes) {
+                return 'Your schedule clashes with another booking at this time. You may not have enough travel time between them.';
+              }
+              if (workerNames.length > 0) {
+                return `${workerNames.join(', ')}'s schedule clashes with another booking at this time.`;
+              }
+              if (assignedWorker) {
+                return `${assignedWorker.name}'s schedule clashes with another booking at this time.`;
+              }
+              return 'Another mission overlaps or is too close to this time. You may not have enough travel time between them.';
+            })()}
           </div>
 
           <label style={{

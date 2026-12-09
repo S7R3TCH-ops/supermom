@@ -59,11 +59,11 @@ React (Vite), Supabase (Auth + Postgres), Vercel, React Context state, inline st
 |---|---|
 | `businesses` | One row per business; `ai_profile` jsonb for persona. `push_alerts_enabled` (boolean, default true) — per-tenant lockscreen-push master switch, added v0.13.72. |
 | `users` | `auth.users.id` → `business_id`, role (`owner`/`admin`/`worker`). |
-| `clients` | Business-scoped. `ai_context` jsonb, `tags` array. `company_name` (text, v0.13.122, NOT yet run: set = a company client, `first_name` then holds the contact person), `unit_number` (text, shown on address + invoice). |
-| `jobs` | `bill_to_client_id` (uuid FK clients, `ON DELETE RESTRICT`, NULL = bill the service client, v0.13.122, NOT yet run; same-tenant trigger), `scheduled_date` + `scheduled_time`, `pricing_type` (Hourly/Flat), `flat_rate`, `total_amount`, `actual_duration`, `additional_costs_json`, `worker_id`, `worker_pay`, `worker_paid`, `tax_enabled` (nullable), `notes_resolved_at` (nullable timestamptz — NULL = the job's `job_notes` is an open action item, set = marked done; see v0.13.71). |
-| `invoices` | One row per invoice. `kind` (`'job'` default / `'period'`, v0.13.122, NOT yet run), `period_start`/`period_end` (date, period invoices), `invoice_date`, `due_date` (= invoice date, except period invoices = invoice date + 15), `status` (Draft/Sent/Paid/Overdue/Void), `client_id` (the billed client: the company on a period invoice). |
-| `invoice_jobs` | Links jobs to invoices. `UNIQUE (job_id)` (one invoice per job, v0.13.122, NOT yet run). |
-| `job_templates` | Recurring-series template (jobs link by `jobs.template_id`). `bill_to_client_id` (v0.13.122, NOT yet run) = series default Bill to. |
+| `clients` | Business-scoped. `ai_context` jsonb, `tags` array. `company_name` (text, v0.13.122: set = a company client, `first_name` then holds the contact person), `unit_number` (text, shown on address + invoice), `service_locations` (jsonb array of saved places, v0.13.126, migration NOT yet run). |
+| `jobs` | `service_location` (jsonb snapshot `{label,street,unit,city,province,postal_code,contact_name,contact_phone}`, NULL = the client's own address, v0.13.126, migration NOT yet run), `bill_to_client_id` (uuid FK clients, `ON DELETE RESTRICT`, NULL = bill the service client, v0.13.122; same-tenant trigger), `scheduled_date` + `scheduled_time`, `pricing_type` (Hourly/Flat), `flat_rate`, `total_amount`, `actual_duration`, `additional_costs_json`, `worker_id`, `worker_pay`, `worker_paid`, `tax_enabled` (nullable), `notes_resolved_at` (nullable timestamptz — NULL = the job's `job_notes` is an open action item, set = marked done; see v0.13.71). |
+| `invoices` | One row per invoice. `show_service_address` (boolean, default false, v0.13.127, migration NOT yet run) = print the jobs' service address on this invoice/receipt. `kind` (`'job'` default / `'period'`, v0.13.122), `period_start`/`period_end` (date, period invoices), `invoice_date`, `due_date` (= invoice date, except period invoices = invoice date + 15), `status` (Draft/Sent/Paid/Overdue/Void), `client_id` (the billed client: the company on a period invoice). |
+| `invoice_jobs` | Links jobs to invoices. `UNIQUE (job_id)` (one invoice per job, v0.13.122). |
+| `job_templates` | Recurring-series template (jobs link by `jobs.template_id`). `bill_to_client_id` (v0.13.122) = series default Bill to. |
 | `payments` | One row per payment transaction. Source of truth for amounts collected. |
 | `services` | Service catalog with `default_price`, `default_duration`, `pricing_type`. |
 | `workers` | Business-scoped. `person_type` (`'worker'`/`'staff'`), `deleted_at` (soft-delete). No Supabase Auth — picker only. |
@@ -147,7 +147,16 @@ PWA manifest lives in `vite.config.js` (VitePWA plugin); icons have `#FC4693` pi
 ---
 
 
-## Current version: 0.13.125 - Dec 6, 2026 (NOTE pill stays on job cards until cleared)
+## Current version: 0.13.128 - Dec 9, 2026 (release: calendar connect auth, service address, helper on Google event)
+
+**v0.13.128** (**branch `claude/release-2026-12-09`, NOT pushed, NOT live; includes v0.13.126 + v0.13.127. Migration `supabase/migrations/20261206010000_service_locations.sql` is NOT run (read-only prod check 2026-12-09): run it BEFORE the deploy or the job list breaks**). Full: `docs/changelog/v0.13.128.md`.
+- **Google Calendar connect requires the signed-in owner** (or super admin): `login.js` is an authenticated POST returning `{ url }`, the state is HMAC-signed (`api/_lib/gcalOauth.js`, key derived from `GOOGLE_CLIENT_SECRET`, no new env var), `callback.js` re-checks permission before writing. Connect only works from the `APP_BASE_URL` host.
+- **Service address + on-site contact per job** (v0.13.126): saved places on the client, snapshot on the job; used by Google event, navigation, drive times, leave alert, Calendar, voice job detail. Helper `src/lib/serviceLocation.js`.
+- **On invoices it is off by default** (v0.13.127), owner ticks it per invoice; address only. **The public `/i/:id` JSON must go through `redactInvoiceServiceLocations`**: never send `service_location`, its label or contact raw.
+- **Assigned Wingmom/Sidekick's name on the Google event** (title + description, no invite). Series edits now sync every affected visit, not just 5.
+- Small: full-width NOTE on Next-up, "Needs wrap-up" in Search, carried note resolves on the source job (undo reopens it), company profile rows name who it is for, due date in the company invoice email.
+
+### Previous: 0.13.125 - Dec 6, 2026 (NOTE pill stays on job cards until cleared)
 
 **v0.13.125** (**LIVE on origin/main `4fb10b7` since 2026-12-06**; not phone-checked): Joel's request: the NOTE pill (`jobs.job_notes`) shows on every job card, scheduled or wrapped, until the note is cleared (text removed, or Done ticked = `notes_resolved_at`). Rule in `src/lib/noteState.js`: Scheduled = open, no date cutoff; Completed = open only while `scheduled_date` is within `NOTE_CARD_RECENT_DAYS` (30, one constant; prod had 26 old wrapped jobs with never-cleared notes, 1 within 30 days); Cancelled never. `JobCard` keeps the completion note and adds the open pre-job pill on Completed cards. `JobDetailSheet` (and Home's Done tap) use `isNoteOpenAnyAge`/`isNoteDoneAnyAge` (no cutoff), so Done/Undo works on Completed jobs of any age. `PostJobSheet`'s wrap-up gate is still Scheduled-only (explicit check). No schema change, no migration. Full: `docs/changelog/v0.13.125.md`.
 

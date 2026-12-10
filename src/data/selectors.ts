@@ -165,6 +165,7 @@ export interface DisplayJob {
   client_init: string;
   client_color: string;
   address: string;
+  service_location: Record<string, string> | null;
   client_notes: string;
   client_ai_context: Record<string, unknown>;
   client_tags: string[];

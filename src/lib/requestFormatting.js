@@ -48,13 +48,8 @@ export function isActiveRequest(statusOrRequest) {
   return ACTIVE_STATUSES.includes(status);
 }
 
-export function isFinishedRequest(statusOrRequest) {
-  const status = typeof statusOrRequest === 'string' ? statusOrRequest : statusOrRequest?.status;
-  return FINISHED_STATUSES.includes(status);
-}
-
 /** 72 hours in milliseconds for finished request auto-hide cutoff. */
-export const FINISHED_AUTO_HIDE_MS = 72 * 60 * 60 * 1000;
+const FINISHED_AUTO_HIDE_MS = 72 * 60 * 60 * 1000;
 
 /**
  * Returns ISO timestamp string for 72h cutoff relative to now (or given date).
@@ -62,27 +57,6 @@ export const FINISHED_AUTO_HIDE_MS = 72 * 60 * 60 * 1000;
 export function getFinishedCutoffDate(now = new Date()) {
   const nowDate = now instanceof Date ? now : new Date(now);
   return new Date(nowDate.getTime() - FINISHED_AUTO_HIDE_MS).toISOString();
-}
-
-/**
- * Check if a finished request was updated within the last 72h.
- */
-export function isFinishedWithinCutoff(request, now = new Date()) {
-  if (!request) return false;
-  const updatedAt = request.updated_at ? new Date(request.updated_at).getTime() : 0;
-  const nowDate = now instanceof Date ? now : new Date(now);
-  const cutoff = nowDate.getTime() - FINISHED_AUTO_HIDE_MS;
-  return updatedAt >= cutoff;
-}
-
-/**
- * Determines if a request should be visible in Admin (active always, finished within 72h).
- */
-export function isRequestVisibleInAdmin(request, now = new Date()) {
-  if (!request) return false;
-  if (isActiveRequest(request)) return true;
-  if (isFinishedRequest(request)) return isFinishedWithinCutoff(request, now);
-  return false;
 }
 
 const STATUS_PRIORITY = {

@@ -44,7 +44,7 @@ async function heldByOtherJob(job, eventId) {
 // request, which Google round-trips later can leave stale.
 async function mergeAiContext(jobId, patch) {
   const { data: fresh, error: readErr } = await supabase.from('jobs').select('ai_context').eq('id', jobId).single();
-  // Never write on a failed read: merging onto {} would wipe drive_to, clock_in_time, etc.
+  // Never write on a failed read: merging onto {} would wipe drive_to etc.
   if (readErr || !fresh) throw new Error(`GCal: could not re-read job ${jobId} ai_context: ${readErr?.message || 'not found'}`);
   const { error: writeErr } = await supabase.from('jobs').update({
     ai_context: { ...(fresh.ai_context || {}), ...patch },

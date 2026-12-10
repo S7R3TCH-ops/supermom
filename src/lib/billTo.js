@@ -44,7 +44,7 @@ export function servedOrBilledFilter(clientId) {
  * An id is interpolated into a PostgREST `or()` string, where `,` `(` `)` `.` are syntax.
  * Real ids are UUIDs; anything with filter syntax in it is refused instead of interpolated.
  */
-export function safeFilterId(id) {
+function safeFilterId(id) {
   const s = String(id ?? '');
   if (!/^[A-Za-z0-9_-]+$/.test(s)) throw new Error('Invalid client id.');
   return s;
@@ -57,7 +57,7 @@ export function addDaysToDateStr(dateStr, days) {
 }
 
 /** Net 15 on company period invoices. */
-export const PERIOD_INVOICE_TERMS_DAYS = 15;
+const PERIOD_INVOICE_TERMS_DAYS = 15;
 
 export function periodInvoiceDueDate(invoiceDate) {
   return addDaysToDateStr(invoiceDate, PERIOD_INVOICE_TERMS_DAYS);

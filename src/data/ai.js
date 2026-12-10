@@ -173,16 +173,6 @@ export function stopSpeaking() {
 }
 
 /**
- * Older simple version for backward compatibility if needed, 
- * but routes to the new structured one's summary.
- */
-export function generatePrepNote(job) {
-  const brief = generateCommandBrief(job);
-  if (!brief) return null;
-  return brief.bullets.map(b => `${b.icon} ${b.text}`).join('\n');
-}
-
-/**
  * Fetches an AI-generated smart duration estimate for a service.
  */
 export async function fetchSmartDurationEstimate(clientId, serviceName, businessProfile) {

@@ -69,14 +69,6 @@ async function generateIcons() {
     .toFile(applePath);
   console.log(`✓ Apple touch icon: ${applePath}`);
 
-  // Generate favicon backup (SVG stays, but have a PNG too)
-  const faviconPath = join(iconsDir, 'favicon-192.png');
-  await sharp(sourceIcon)
-    .resize(192, 192, { fit: 'contain', background: { r: 255, g: 255, b: 255, alpha: 1 } })
-    .png()
-    .toFile(faviconPath);
-  console.log(`✓ Favicon PNG: ${faviconPath}`);
-
   console.log('\n✅ Icon generation complete!');
 }
 

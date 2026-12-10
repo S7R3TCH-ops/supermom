@@ -18,8 +18,7 @@ const sb = createClient(url, serviceKey, { auth: { persistSession: false } });
 const TABLES = [
   'businesses', 'users', 'services', 'clients', 'jobs',
   'job_templates', 'invoices', 'invoice_jobs', 'payments',
-  'expense_log', 'audit_log', 'communication_log',
-  'notification_log', 'template_schedule', 'config',
+  'expense_log', 'audit_log',
 ];
 
 console.log(`Inspecting ${url}\n`);

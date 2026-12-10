@@ -20,7 +20,7 @@ export function computeInvoiceDueDate(scheduledDate) {
  * Period invoices pass the invoice date's year (a backdated invoice must not land
  * in the wrong year); per-job invoices keep using the current year.
  */
-export async function nextInvoiceNumber(businessId, year) {
+async function nextInvoiceNumber(businessId, year) {
   const { data: lastInvoice } = await supabase
     .from('invoices')
     .select('invoice_number')

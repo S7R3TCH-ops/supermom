@@ -35,7 +35,7 @@ const SELECT_LIST = [
   'actual_duration', 'flat_rate', 'tax_enabled', 'hst_rate', 'subtotal', 'hst_amount',
   'additional_cost', 'additional_cost_notes', 'additional_costs_json', 'total_amount',
   'job_status', 'payment_status', 'payment_method', 'job_notes', 'completion_notes', 'photo_links',
-  'calendar_event_id', 'ai_context', 'deleted_at', 'notes_resolved_at',
+  'ai_context', 'deleted_at', 'notes_resolved_at',
   'distance_to_km', 'distance_home_km', 'service_location', 'owner_attending',
 ].join(', ');
 
@@ -379,7 +379,7 @@ export async function updateJob(id, patch, seriesAction = 'this', series = {}) {
   if (fErr) throw fErr;
   if (!job.template_id) throw new Error('This job is not part of a series. Reopen it and try again.');
 
-  // Protect series updates from flattening dates
+  // The date is never shared with the other visits (see movesDate below)
   const seriesPatchBase = { ...cleanPatch };
   delete seriesPatchBase.scheduled_date;
   let aiContextPatch = null;
@@ -420,8 +420,11 @@ export async function updateJob(id, patch, seriesAction = 'this', series = {}) {
   // Another visit whose helper was already paid keeps that helper (and its "I'm going too").
   const keepsPaidHelper = (jobId) => jobId !== id && !!currentWorkers[jobId]?.[0]?.paid;
 
-  const data = await Promise.all(targetJobs.map(async (tj) => {
+  const writeVisit = async (tj) => {
     const jobPatch = { ...seriesPatchBase, ...(money ? seriesMoneyPatch(tj, money, business, tj.id === id) : {}) };
+    // A new date moves only the edited visit (Joel, 2026-12-09); its drive time is then stale.
+    const movesDate = tj.id === id && 'scheduled_date' in cleanPatch && cleanPatch.scheduled_date !== tj.scheduled_date;
+    if (movesDate) jobPatch.scheduled_date = cleanPatch.scheduled_date;
     // The tick belongs to a visit with a helper: a tick-only change skips visits without one.
     if (hasWorkerReassignment ? keepsPaidHelper(tj.id) : !currentWorkers[tj.id]) delete jobPatch.owner_attending;
     // An edited note is a new note: reopen it on visits where the old one was marked Done.
@@ -435,8 +438,9 @@ export async function updateJob(id, patch, seriesAction = 'this', series = {}) {
     // A moved service address invalidates this visit's cached drive time to it. drive_to* are
     // per-visit keys that never propagate, so each target is stripped here (the edited visit
     // included). Unchanged address: keep the cache (a recompute is a paid Maps call).
-    if ('service_location' in seriesPatchBase
-      && serviceLocationAddress(seriesPatchBase.service_location) !== serviceLocationAddress(tj.service_location)) {
+    const movesPlace = 'service_location' in seriesPatchBase
+      && serviceLocationAddress(seriesPatchBase.service_location) !== serviceLocationAddress(tj.service_location);
+    if (movesDate || movesPlace) {
       const { drive_to: _d, drive_to_live: _dl, ...rest } = jobPatch.ai_context ?? tj.ai_context ?? {};
       jobPatch.ai_context = rest;
     }
@@ -451,8 +455,15 @@ export async function updateJob(id, patch, seriesAction = 'this', series = {}) {
     // Same backstop as a single save: new totals can change Paid / Partial.
     if (money) updated.payment_status = await rederivePaymentStatus(tj.id);
     return updated;
-  })).catch((err) => {
-    // Visits are separate writes, so some may be done. Saving again is safe: it repeats the same change.
+  };
+
+  // Visits are separate writes, so a failure can leave some done. The edited visit goes last: until
+  // it is saved, "future" and "what changed" still read the same, so saving again repeats the change.
+  const data = await (async () => {
+    const others = await Promise.all(targetJobs.filter(tj => tj.id !== id).map(writeVisit));
+    const edited = await Promise.all(targetJobs.filter(tj => tj.id === id).map(writeVisit));
+    return [...edited, ...others];
+  })().catch((err) => {
     throw new Error(`Not every visit was saved. Tap Save again. (${err.message})`);
   });
 
@@ -482,7 +493,7 @@ export async function updateJob(id, patch, seriesAction = 'this', series = {}) {
     const templatePatch = Object.fromEntries(Object.entries({
       service_name: cleanPatch.service_name,
       preferred_time: cleanPatch.scheduled_time,
-      pricing_type: money?.pricing_type,
+      pricing_type: money?.rateType, // a rate is always stored with its type
       estimated_hours: money?.hours,
       flat_rate: money?.rate,
       notes: cleanPatch.job_notes,
@@ -964,7 +975,7 @@ export async function revertJobToPreCompletion(id) {
  * called by recordPayment's logic and by updateJob's money-edit backstop.
  * Returns the derived status ('Paid' | 'Partial' | '').
  */
-export async function rederivePaymentStatus(jobId) {
+async function rederivePaymentStatus(jobId) {
   const businessId = await getCurrentBusinessId();
 
   const [{ data: job, error: jErr }, { data: pays, error: pErr }, { data: biz, error: bErr }] = await Promise.all([

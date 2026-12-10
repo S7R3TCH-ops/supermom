@@ -28,19 +28,6 @@ export const EmptyClients = ({ size = 120, color }) => {
   );
 };
 
-export const AllDone = ({ size = 120, color }) => {
-  const { T } = useAppTheme();
-  const c = color || T.pink;
-  return (
-    <svg width={size} height={size} viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <circle cx="60" cy="60" r="50" fill={c} fillOpacity="0.05" />
-      <path d="M40 60L55 75L85 45" stroke={c} strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M25 35C28 25 40 20 60 20C80 20 92 25 95 35" stroke={c} strokeWidth="2" strokeLinecap="round" opacity="0.3" />
-      <path d="M25 85C28 95 40 100 60 100C80 100 92 95 95 85" stroke={c} strokeWidth="2" strokeLinecap="round" opacity="0.3" />
-    </svg>
-  );
-};
-
 export const NoResults = ({ size = 120, color }) => {
   const { T } = useAppTheme();
   const c = color || T.pink;
@@ -64,21 +51,6 @@ export const NoServices = ({ size = 120, color }) => {
       <path d="M45 50H75" stroke={c} strokeWidth="2" strokeLinecap="round" opacity="0.4" />
       <path d="M45 60H75" stroke={c} strokeWidth="2" strokeLinecap="round" opacity="0.4" />
       <path d="M45 70H60" stroke={c} strokeWidth="2" strokeLinecap="round" opacity="0.4" />
-    </svg>
-  );
-};
-
-export const EmptyFinance = ({ size = 120, color }) => {
-  const { T } = useAppTheme();
-  const c = color || T.pink;
-  return (
-    <svg width={size} height={size} viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <circle cx="60" cy="60" r="50" fill={c} fillOpacity="0.05" />
-      <path d="M40 40H80V80H40V40Z" stroke={c} strokeWidth="2.5" strokeLinejoin="round" />
-      <path d="M40 55H80" stroke={c} strokeWidth="2.5" />
-      <path d="M55 40V80" stroke={c} strokeWidth="2.5" />
-      <circle cx="60" cy="60" r="15" stroke={c} strokeWidth="2" fill={T.bg} />
-      <path d="M60 52V68M55 56H65M55 64H65" stroke={c} strokeWidth="2" strokeLinecap="round" />
     </svg>
   );
 };

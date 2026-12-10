@@ -9,7 +9,7 @@ const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
  * Formats a date string ('2026-09-23' or ISO timestamp) as 'Mmm D' (e.g. 'Sep 23').
  * If the string is already a formatted label (e.g. 'Tue Sep 23'), returns it directly.
  */
-export function formatPreviewDate(val, { withWeekday = false } = {}) {
+function formatPreviewDate(val, { withWeekday = false } = {}) {
   if (!val) return '';
   if (typeof val === 'string' && !/^\d{4}-\d{2}-\d{2}/.test(val)) {
     return val;
@@ -201,15 +201,3 @@ export function splitSurplusToJobs(otherJobs, surplus) {
     appliedTotal,
   };
 }
-
-/**
- * Calculates the valid spillover amount capped to available client credit.
- *
- * @param {number|string} surplus
- * @param {number|string} creditBalance
- * @returns {number}
- */
-export function calculateSpilloverAmount(surplus, creditBalance) {
-  return Math.max(0, Math.min(Number(surplus) || 0, Math.max(0, Number(creditBalance) || 0)));
-}
-

@@ -19,15 +19,6 @@ export function getWeekRange(date) {
   return Array.from({ length: 7 }, (_, i) => addDays(mon, i));
 }
 
-export function getWeekLabel(weekDays) {
-  const first = weekDays[0];
-  const last = weekDays[6];
-  if (first.getMonth() === last.getMonth()) {
-    return `${first.toLocaleDateString('en-US', { month: 'long' })} ${first.getDate()}–${last.getDate()}`;
-  }
-  return `${first.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${last.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
-}
-
 export function fmtTime12(d) {
   // Use Intl to extract hours/minutes in Toronto timezone, so display is correct
   // regardless of the browser's local timezone setting.

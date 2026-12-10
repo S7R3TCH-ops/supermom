@@ -350,7 +350,7 @@ export default function JobDetailSheet({ jobId, onClose }) {
         await updateJob(job.id, patch, action, { money, business });
         if (invoiceId) await recalcInvoiceTotal(invoiceId);
         setShowSeriesPicker(false);
-        showToast('Job updated');
+        showToast(patch.scheduled_date ? 'Job updated. Only this visit moved to the new date.' : 'Job updated');
         return;
       }
       // Money columns (flat_rate/subtotal/hst_amount/total_amount…) come only from

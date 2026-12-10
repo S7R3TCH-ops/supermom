@@ -18,6 +18,9 @@ describe('buildSeriesChanges', () => {
     expect(edit({ estimated_hours: '2.00', rate: '60.0', worker_pay: '40.00', scheduled_time: '09:00:00', additional_costs_json: [{ amount: '10', description: 'Bags' }, { amount: '', description: '' }] }))
       .toEqual({ patch: {}, money: null });
   });
+  it('a date change sends only the date', () => {
+    expect(edit({ scheduled_date: '2026-12-03' })).toEqual({ patch: { scheduled_date: '2026-12-03' }, money: null });
+  });
   it('a time change sends only the time', () => {
     expect(edit({ scheduled_time: '10:30' })).toEqual({ patch: { scheduled_time: '10:30' }, money: null });
   });
@@ -84,6 +87,14 @@ describe('seriesMoneyPatch: visits that differ', () => {
     expect(costsAfter([cost(25, 'Dump'), cost(10, 'Bags')], [cost(10, 'Bags')], [cost(15, 'Bags')])).toEqual([cost(25, 'Dump'), cost(15, 'Bags')]);
     expect(costsAfter([cost(25, 'Dump')], [cost(10, 'Bags')], [cost(15, 'Bags')])).toEqual([cost(25, 'Dump')]);
     expect(costsAfter([cost(25, 'Dump'), cost(10, 'Bags')], [cost(10, 'Bags')], [])).toEqual([cost(25, 'Dump')]);
+  });
+  it('a renamed cost changes only visits that have it', () => {
+    expect(costsAfter([cost(25, 'Dump')], [cost(10, 'Bags')], [cost(10, 'Garbage bags')])).toEqual([cost(25, 'Dump')]);
+    expect(costsAfter([cost(10, 'Bags')], [cost(10, 'Bags')], [cost(10, 'Garbage bags')])).toEqual([cost(10, 'Garbage bags')]);
+  });
+  it('removing one of two identical costs removes one', () => {
+    const two = [cost(10, 'Bags'), cost(10, 'Bags')];
+    expect(costsAfter(two, two, [cost(10, 'Bags')])).toEqual([cost(10, 'Bags')]);
   });
   it('the edited visit gets exactly what the form shows', () => {
     const list = [cost(10, 'Bags'), cost(10, 'Bags')];

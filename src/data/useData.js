@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { fetchClients, fetchClientById } from './clientsRepo';
 import { fetchActiveJobs, fetchJobsByClientId, searchJobs } from './jobsRepo';
 import { fetchExpenses } from './expensesRepo';
-import { fetchWorkers, fetchWorkersWithSkills, fetchSkillTypes } from './workersRepo';
+import { fetchWorkers, fetchWorkersWithSkills } from './workersRepo';
 import { toDisplayClient, toDisplayJob } from './selectors';
 import { initRealtime, stopRealtime } from './realtime';
 import { getBusinessProfile, updateBusinessProfile, getCurrentBusinessId } from './currentBusiness';
@@ -128,14 +128,6 @@ export function useWorkers() {
     queryFn: () => fetchWorkersWithSkills().catch(() => []),
   });
   return { workers: data ?? [], loading, error, refresh: refetch };
-}
-
-export function useSkillTypes() {
-  const { data, error, isFetching: loading, refetch } = useQuery({
-    queryKey: ['skillTypes'],
-    queryFn: () => fetchSkillTypes().catch(() => []),
-  });
-  return { skillTypes: data ?? [], loading, error, refresh: refetch };
 }
 
 export function useExpenses() {

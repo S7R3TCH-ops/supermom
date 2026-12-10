@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import pkg from '../../package.json';
 import { useAppTheme } from '../context/AppThemeContext';
 import { Title, Subheading, Text, Caption, SectionLabel } from '../components/ui/typography';
-import { useJobs, useBusiness, notifyDataChanged, useAiEnabled, useAiBriefs } from '../data/useData';
+import { useJobs, useBusiness, useAiEnabled, useAiBriefs } from '../data/useData';
 import { useAuth } from '../context/AuthContext';
 import { useJobDetailSheet } from '../context/JobDetailSheetContext';
 import { usePostJobSheet } from '../context/PostJobSheetContext';
@@ -14,10 +14,8 @@ import { routeKey, routeNeedsUpdate, groupUpcomingByDay } from '../lib/routeChai
 import { getBriefingMessage } from '../lib/briefingMessages';
 import { selectHomeDay } from '../lib/homeSelection';
 import { ownerAttends } from '../lib/jobOwner';
-import { updateJob, setJobNoteResolved, patchJobAiContext } from '../data/jobsRepo';
-import { notifyDataChangedNow } from '../data/events';
-import { isNoteOpen, isNoteDone, isNoteOpenAnyAge } from '../lib/noteState';
-import { triggerHaptic } from '../lib/haptics';
+import { patchJobAiContext } from '../data/jobsRepo';
+import { isNoteOpen, isNoteDone } from '../lib/noteState';
 import NoteCallout from '../components/ui/NoteCallout';
 import { useToast } from '../context/ToastContext';
 import { useKeyboardFocus } from '../hooks/useKeyboardFocus';
@@ -30,8 +28,6 @@ import OfflineMessage from '../components/ui/OfflineMessage';
 import JobCard from '../components/cards/JobCard';
 import Swipeable from '../components/ui/Swipeable';
 import EmptyState from '../components/cards/EmptyState';
-import LiveTimer from '../components/cards/LiveTimer';
-import MissionIntel from '../components/cards/MissionIntel';
 import { fmtMoney } from '../lib/money';
 
 const DEEP_ROSE = '#B5004E';
@@ -140,7 +136,7 @@ export default function Home() {
       .sort((a, b) => a.start - b.start);
   }, [allJobs, today]);
 
-  const { ownerTodayJobs, activeJob, next, comingUpToday: todayUpcoming, allDone } = useMemo(
+  const { ownerTodayJobs, next, comingUpToday: todayUpcoming, allDone } = useMemo(
     () => selectHomeDay(todayJobs, now),
     [todayJobs, now]
   );
@@ -468,12 +464,6 @@ export default function Home() {
   const [isGoLaunching, setIsGoLaunching] = useState(false);
   const [isFlyingIcon, setIsFlyingIcon] = useState(false);
   const [locationLoading, setLocationLoading] = useState(false);
-  const [costModalJob, setCostModalJob] = useState(null);
-  const [costAmount, setCostAmount] = useState('');
-  const [costDesc, setCostDesc] = useState('');
-  const [costErr, setCostErr] = useState(null);
-  const [costSaving, setCostSaving] = useState(false);
-  const [costFieldFocus, setCostFieldFocus] = useState(null);
 
   const nextDriveValue =
     locationDrives[next?.id]?.durationValue ??
@@ -485,7 +475,6 @@ export default function Home() {
 
   const briefingMsg = useMemo(() => getBriefingMessage({
     allDone,
-    activeJob,
     next,
     now,
     todayJobs,
@@ -493,7 +482,7 @@ export default function Home() {
     persona,
     firstName,
     minsLateToLeave,
-  }), [allDone, activeJob, next, now, todayJobs, attentionItems.length, persona, firstName, minsLateToLeave]);
+  }), [allDone, next, now, todayJobs, attentionItems.length, persona, firstName, minsLateToLeave]);
   const [lastKnownOrigin, setLastKnownOrigin] = useState(null);
 
   const handleSupermomGo = (e) => {
@@ -582,68 +571,6 @@ export default function Home() {
     e.stopPropagation();
     setLocationDrives({});
     await fetchLocationDrives();
-  };
-
-  const handleAddTime = async (job, mins = 30) => {
-    const currentHrs = job.estimated_hours || 0;
-    const newHrs = currentHrs + (mins / 60);
-    try {
-      await updateJob(job.id, { estimated_hours: newHrs });
-      notifyDataChanged();
-    } catch {
-      toast.error("Could not add time.");
-    }
-  };
-
-  // Done tap directly on the Happening-now hero (design doc §3.5 point 1,
-  // §8 answer 2 — included, not P2). Not via updateJob — no GCal sync, no
-  // series fan-out. notifyDataChangedNow (not the debounced version) so the
-  // pill disappears from the hero right away instead of after the 300ms
-  // debounce window.
-  const handleToggleNoteDone = async (job) => {
-    try {
-      const wasOpen = isNoteOpenAnyAge(job.raw);
-      await setJobNoteResolved(job.id, wasOpen ? new Date().toISOString() : null);
-      notifyDataChangedNow();
-      triggerHaptic('success');
-    } catch {
-      toast.error('Could not update the note.');
-    }
-  };
-
-  const openAddCost = (job) => {
-    setCostModalJob(job);
-    setCostAmount('');
-    setCostDesc('');
-    setCostErr(null);
-  };
-
-  const closeAddCost = () => {
-    setCostModalJob(null);
-    setCostAmount('');
-    setCostDesc('');
-    setCostErr(null);
-  };
-
-  const handleSaveQuickCost = async () => {
-    const amt = parseFloat(costAmount);
-    if (!amt || amt <= 0) { setCostErr('Enter a valid amount.'); return; }
-    const job = costModalJob;
-    const currentCosts = Array.isArray(job.additional_costs_json) ? job.additional_costs_json : [];
-    const newCosts = [...currentCosts, { amount: amt, description: costDesc.trim() || 'Extra cost' }];
-
-    setCostSaving(true);
-    setCostErr(null);
-    try {
-      await updateJob(job.id, { additional_costs_json: newCosts });
-      notifyDataChanged();
-      toast.success('Cost added.');
-      closeAddCost();
-    } catch (e) {
-      setCostErr(e.message || 'Could not add cost.');
-    } finally {
-      setCostSaving(false);
-    }
   };
 
   const todayStr = useMemo(() => {
@@ -865,113 +792,7 @@ export default function Home() {
           </div>
         )}
 
-        {/* TODAY — Active Job */}
-        {activeJob ? (
-          <div style={{ marginBottom: 24 }}>
-            <SectionLabel color={T.pink}>Happening now</SectionLabel>
-            <div style={{
-              background: mode === 'dark' ? '#0D0D0D' : 'white',
-              border: `2px solid ${T.pink}`,
-              borderRadius: 18,
-              padding: '16px',
-              boxShadow: `0 4px 8px ${T.pinkGlow}`,
-              position: 'relative',
-              overflow: 'hidden'
-            }}>
-              <div className="sm-pulse" style={{ position: 'absolute', top: 12, right: 12, width: 8, height: 8, borderRadius: '50%', background: T.pink }} />
-
-              <div onClick={() => openJob(activeJob.id)} style={{ cursor: 'pointer' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 }}>
-                  <Title style={{ fontSize: 19, color: T.ink }}>{activeJob.client_name}</Title>
-                  <div style={{ textAlign: 'right' }}>
-                    <Text style={{ fontSize: 16, fontWeight: 700, color: T.ink }}>{fmtTime12(activeJob.start).time}</Text>
-                    <Caption style={{ fontWeight: 700, color: T.inkMuted }}>{fmtTime12(activeJob.start).period}</Caption>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
-                  <span style={{ fontSize: 10, fontWeight: 700, padding: '3px 8px', borderRadius: 6, background: T.pinkTint, color: T.pink, textTransform: 'uppercase' }}>{activeJob.service_name || 'General Service'}</span>
-                  <span style={{ fontSize: 10, fontWeight: 700, padding: '3px 8px', borderRadius: 6, background: T.card, border: `1px solid ${T.cardBorder}`, color: T.inkMuted }}>{activeJob.estimated_hours}h</span>
-                </div>
-
-                {activeJob.notes && (
-                  <NoteCallout
-                    T={T} text={activeJob.notes} compact
-                    status={isNoteOpen(activeJob.raw) ? 'open' : isNoteDone(activeJob.raw) ? 'done' : null}
-                    onToggleDone={() => handleToggleNoteDone(activeJob)}
-                  />
-                )}
-
-                <LiveTimer startTime={activeJob.ai_context.clock_in_time} />
-
-                {activeJob.address && (
-                  <div onClick={e => { e.stopPropagation(); window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(activeJob.address)}`, '_blank'); }} style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 12, color: T.pink, cursor: 'pointer' }}>
-                    <span style={{ fontSize: 14 }}>📍</span>
-                    <span style={{ fontSize: 12, fontWeight: 500, textDecoration: 'underline', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{activeJob.address}</span>
-                  </div>
-                )}
-
-                <MissionIntel prepNote={activeJob.prep_note || activeJob.client_access_json || activeJob.client_prefs_json} T={T} theme={T} />
-              </div>
-
-              {/* Up Next strip — drive time from current job site to next job */}
-              {next && (() => {
-                const locDrive = locationDrives[next.id];
-                const fallbackDrive = next.raw?.ai_context?.drive_to;
-                const driveValue = locDrive?.durationValue ?? fallbackDrive?.durationValue ?? 0;
-                const driveDuration = locDrive?.duration ?? fallbackDrive?.duration ?? null;
-                const isGPS = !!locDrive;
-                const leaveBy = driveValue > 0 ? formatLeaveBy(driveValue, next.start, now) : null;
-                const gapMin = Math.round((next.start - activeJob.end) / 60000);
-                const driveMin = Math.round(driveValue / 60);
-                const isTight = driveMin > 0 && gapMin < driveMin + 15;
-                const urgentColor = leaveBy?.urgent ? T.errorFg : isTight ? T.amberFg : T.greenFg;
-                return (
-                  <div style={{
-                    margin: '10px 0 0',
-                    padding: '9px 12px',
-                    borderRadius: 10,
-                    background: leaveBy?.urgent ? 'rgba(220,38,38,0.08)' : isTight ? 'rgba(245,158,11,0.08)' : mode === 'dark' ? 'rgba(255,255,255,0.04)' : '#F9F9F9',
-                    border: `1px solid ${leaveBy?.urgent ? 'rgba(220,38,38,0.2)' : isTight ? 'rgba(245,158,11,0.25)' : T.cardBorder}`,
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 9, fontWeight: 700, color: urgentColor, textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 2 }}>
-                          Up Next · {fmtTime12(next.start).time} {fmtTime12(next.start).period}
-                        </div>
-                        <div style={{ fontSize: 13, fontWeight: 700, color: T.ink, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {next.client_name}
-                        </div>
-                      </div>
-                      <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                        {leaveBy ? (
-                          <>
-                            <div style={{ fontSize: 11, fontWeight: 700, color: urgentColor }}>{leaveBy.text}</div>
-                            {driveDuration && (
-                              <div style={{ fontSize: 9, color: T.inkMuted, marginTop: 1 }}>
-                                {driveDuration} drive{!isGPS && driveDuration ? ' · est. from home' : ''}
-                              </div>
-                            )}
-                          </>
-                        ) : driveDuration ? (
-                          <div style={{ fontSize: 11, color: T.inkMuted }}>{driveDuration} drive{!isGPS ? ' · est.' : ''}</div>
-                        ) : (
-                          <div style={{ fontSize: 10, color: T.inkMuted }}>No address</div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              <div style={{ display: 'flex', gap: 8, marginTop: 14, paddingTop: 14, borderTop: `1px solid ${T.cardBorder}` }}>
-                <button type="button" onClick={(e) => { e.stopPropagation(); handleAddTime(activeJob); }} style={{ flex: 1, padding: '10px', borderRadius: 10, background: T.card, border: `1px solid ${T.cardBorder}`, color: T.ink, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>+30 MIN</button>
-                <button type="button" onClick={(e) => { e.stopPropagation(); openAddCost(activeJob); }} style={{ flex: 1, padding: '10px', borderRadius: 10, background: T.card, border: `1px solid ${T.cardBorder}`, color: T.ink, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>+COST</button>
-                <button type="button" onClick={(e) => { e.stopPropagation(); openPostJob(activeJob.id); }} style={{ flex: 2, padding: '10px', borderRadius: 10, background: T.pink, color: 'white', border: 'none', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>WRAP UP</button>
-              </div>
-            </div>
-          </div>
-        ) : next ? (
+        {next ? (
           /* TODAY — Next Up */
           <div style={{ marginBottom: 20 }}>
             {(() => {
@@ -1161,9 +982,6 @@ export default function Home() {
                         </div>
                       );
                     })()}
-
-
-                    <MissionIntel prepNote={next.prep_note || next.client_access_json || next.client_prefs_json} T={T} theme={T} />
                   </div>
                 </>
               );
@@ -1300,7 +1118,7 @@ export default function Home() {
         )}
 
         {/* Empty state */}
-        {!activeJob && !next && todayUpcoming.length === 0 && attentionItems.length === 0 && restOfWeekJobs.length === 0 && completedPaidThisWeek.length === 0 && nextWeekJobs.length === 0 && (
+        {!next && todayUpcoming.length === 0 && attentionItems.length === 0 && restOfWeekJobs.length === 0 && completedPaidThisWeek.length === 0 && nextWeekJobs.length === 0 && (
           <EmptyState allDone={allDone} T={T} persona={persona} />
         )}
 
@@ -1316,85 +1134,6 @@ export default function Home() {
 
         {isKeyboardFocused > 0 && <div style={{ height: isKeyboardFocused }} aria-hidden="true" />}
       </div>
-
-      {costModalJob && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Add a cost"
-          style={{
-            position: 'fixed', inset: 0, zIndex: 300,
-            display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
-            background: 'rgba(0,0,0,0.45)',
-          }}
-          onClick={closeAddCost}
-        >
-          <div
-            onClick={e => e.stopPropagation()}
-            style={{
-              width: '100%', maxWidth: 480,
-              background: T.bg, color: T.ink,
-              borderRadius: '20px 20px 0 0',
-              border: `1px solid ${T.cardBorder}`, borderBottom: 'none',
-              padding: '20px 18px 28px',
-            }}
-          >
-            <div style={{ width: 40, height: 4, background: T.cardBorder, borderRadius: 4, margin: '0 auto 16px' }} />
-            <div style={{ fontFamily: T.font, fontSize: 9, fontWeight: 700, letterSpacing: '0.9px', textTransform: 'uppercase', color: T.inkMuted, marginBottom: 4 }}>Add a cost</div>
-            <div style={{ fontFamily: T.serif, fontSize: 18, fontWeight: 500, color: T.ink, marginBottom: 16 }}>
-              What did you spend on {costModalJob.client_name || 'this job'}?
-            </div>
-
-            <label htmlFor="qc-amount" style={{ fontFamily: T.font, fontSize: 9, fontWeight: 700, letterSpacing: '0.7px', textTransform: 'uppercase', color: T.inkMuted, marginBottom: 8, display: 'block' }}>Amount</label>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: T.card, border: `1.5px solid ${costFieldFocus === 'amount' ? T.pink : T.cardBorder}`, borderRadius: 12, padding: '10px 14px', marginBottom: 14, transition: 'border-color 0.15s' }}>
-              <span style={{ fontFamily: T.serif, fontSize: 18, fontWeight: 500, color: T.inkSub }}>$</span>
-              <input
-                id="qc-amount"
-                type="number"
-                autoFocus
-                value={costAmount}
-                onChange={e => setCostAmount(e.target.value)}
-                onFocus={e => { e.target.select(); setCostFieldFocus('amount'); }}
-                onBlur={() => setCostFieldFocus(null)}
-                placeholder="0"
-                min="0"
-                step="0.01"
-                inputMode="decimal"
-                style={{ flex: 1, background: 'transparent', border: 'none', outline: 'none', fontFamily: T.serif, fontSize: 20, fontWeight: 500, color: T.ink, fontVariantNumeric: 'tabular-nums' }}
-              />
-            </div>
-
-            <label htmlFor="qc-desc" style={{ fontFamily: T.font, fontSize: 9, fontWeight: 700, letterSpacing: '0.7px', textTransform: 'uppercase', color: T.inkMuted, marginBottom: 8, display: 'block' }}>What for</label>
-            <div style={{ background: T.card, border: `1.5px solid ${costFieldFocus === 'desc' ? T.pink : T.cardBorder}`, borderRadius: 12, padding: '10px 14px', marginBottom: costErr ? 10 : 18, transition: 'border-color 0.15s' }}>
-              <input
-                id="qc-desc"
-                type="text"
-                value={costDesc}
-                onChange={e => setCostDesc(e.target.value)}
-                onFocus={() => setCostFieldFocus('desc')}
-                onBlur={() => setCostFieldFocus(null)}
-                placeholder="Supplies"
-                style={{ width: '100%', background: 'transparent', border: 'none', outline: 'none', fontFamily: T.font, fontSize: 13, color: T.ink }}
-              />
-            </div>
-
-            {costErr && (
-              <div style={{ padding: '8px 12px', borderRadius: 8, background: T.redBg, border: `1px solid ${T.redBorder}`, fontFamily: T.font, fontSize: 11.5, color: T.errorFg, marginBottom: 14 }}>
-                {costErr}
-              </div>
-            )}
-
-            <div style={{ display: 'flex', gap: 10 }}>
-              <button onClick={closeAddCost} style={{ flex: 1, padding: '12px 0', borderRadius: 12, border: `1.5px solid ${T.cardBorder}`, background: T.card, color: T.inkSub, fontFamily: T.font, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
-                Cancel
-              </button>
-              <button onClick={handleSaveQuickCost} disabled={costSaving} style={{ flex: 2, padding: '12px 0', borderRadius: 12, border: 'none', background: costSaving ? '#F9C5DB' : T.pink, color: 'white', fontFamily: T.font, fontSize: 13, fontWeight: 700, cursor: costSaving ? 'default' : 'pointer' }}>
-                {costSaving ? 'Adding…' : 'Add cost'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

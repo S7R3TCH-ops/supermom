@@ -1,6 +1,6 @@
 // Which jobs.ai_context keys a client-side job edit may write.
 //
-// Edits (JobDetailSheet, GeofenceContext, …) build their ai_context patch from a
+// Edits (JobDetailSheet, …) build their ai_context patch from a
 // snapshot of the job held in memory. That snapshot can be stale or belong to a
 // sibling job, so writing it back wholesale can drop or copy keys that are owned
 // by the server or by one specific visit. The worst case is gcal_event_id: losing
@@ -21,9 +21,6 @@ export const PER_JOB_AI_CONTEXT_KEYS = [
   ...SYSTEM_AI_CONTEXT_KEYS,
   'drive_to',
   'drive_to_live',
-  'clock_in_time',
-  'clock_out_time',
-  'geofence_status',
 ];
 
 export function omitKeys(ctx, keys) {

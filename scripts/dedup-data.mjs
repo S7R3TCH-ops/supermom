@@ -112,8 +112,6 @@ async function dedupClients() {
       ['jobs', 'client_id'],
       ['invoices', 'client_id'],
       ['payments', 'client_id'],
-      ['communication_log', 'client_id'],
-      ['notification_log', 'client_id'],
       ['job_templates', 'client_id'],
     ]) {
       const { error: updateErr } = await sb

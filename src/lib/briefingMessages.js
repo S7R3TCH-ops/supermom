@@ -1,5 +1,5 @@
 import { fmtTime12 } from './dateUtils';
-import { getPersistentDailyMessage } from './greetings';
+import { getDailyBriefing } from './greetings';
 
 const NICKNAMES = ['Boss', 'Hero', 'Champ', 'Legend', 'Captain'];
 
@@ -10,7 +10,7 @@ function dailyAddress(now, firstName) {
   return (Math.abs(h) % 10) < 4 ? NICKNAMES[Math.abs(h >> 2) % NICKNAMES.length] : firstName;
 }
 
-export function getBriefingMessage({ allDone, activeJob, next, now, todayJobs, attentionItemCount, persona, firstName, minsLateToLeave = 0 }) {
+export function getBriefingMessage({ allDone, next, now, todayJobs, attentionItemCount, persona, firstName, minsLateToLeave = 0 }) {
   const hour = now.getHours();
   const isMorning = hour < 12;
   const isEvening = hour >= 17;
@@ -20,14 +20,6 @@ export function getBriefingMessage({ allDone, activeJob, next, now, todayJobs, a
     if (isMorning) return `Done already, ${address}? You're a morning superhero.`;
     if (isEvening) return `Wrapped for the day. Go put your feet up, ${address}.`;
     return "All wrapped up. Go enjoy the rest of your afternoon!";
-  }
-
-  if (activeJob) {
-    const remainingCount = todayJobs.filter(j => j.status === 'Scheduled' && j.id !== activeJob.id).length;
-    const moreStr = remainingCount > 0 ? `${remainingCount} more` : 'one more';
-    if (isMorning) return `In the zone! ${moreStr} boss ${remainingCount === 1 ? 'move' : 'moves'} before noon.`;
-    if (isEvening) return `Almost there — ${moreStr} and you're done for tonight.`;
-    return `Locked in. ${moreStr} to go this afternoon.`;
   }
 
   if (next) {
@@ -69,7 +61,7 @@ export function getBriefingMessage({ allDone, activeJob, next, now, todayJobs, a
   }
 
   try {
-    return getPersistentDailyMessage('briefing', persona).replace(/{name}/g, address);
+    return getDailyBriefing(persona).replace(/{name}/g, address);
   } catch {
     return "Ready for the day.";
   }

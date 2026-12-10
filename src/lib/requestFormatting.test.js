@@ -2,9 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   deriveTitle,
   isActiveRequest,
-  isFinishedRequest,
-  isFinishedWithinCutoff,
-  isRequestVisibleInAdmin,
+  getFinishedCutoffDate,
   sortNeedsAttentionRequests,
   getAdminStatusPill,
   ADMIN_STATUS_PILLS,
@@ -48,60 +46,11 @@ describe('active vs finished request categorization', () => {
     expect(isActiveRequest({ status: 'new' })).toBe(true);
     expect(isActiveRequest({ status: 'done' })).toBe(false);
   });
-
-  it('categorizes done and declined as finished', () => {
-    expect(isFinishedRequest('done')).toBe(true);
-    expect(isFinishedRequest('declined')).toBe(true);
-    expect(isFinishedRequest('new')).toBe(false);
-    expect(isFinishedRequest('triaged')).toBe(false);
-
-    expect(isFinishedRequest({ status: 'done' })).toBe(true);
-    expect(isFinishedRequest({ status: 'declined' })).toBe(true);
-    expect(isFinishedRequest({ status: 'planned' })).toBe(false);
-  });
 });
 
-describe('72h cutoff filter boundary', () => {
-  const baseNow = new Date('2026-09-29T12:00:00.000Z');
-
-  it('shows finished request updated 71h 59m ago (within 72h window)', () => {
-    const updatedMs = baseNow.getTime() - (71 * 60 + 59) * 60 * 1000;
-    const req = { status: 'done', updated_at: new Date(updatedMs).toISOString() };
-
-    expect(isFinishedWithinCutoff(req, baseNow)).toBe(true);
-    expect(isRequestVisibleInAdmin(req, baseNow)).toBe(true);
-  });
-
-  it('hides finished request updated 72h 01m ago (older than 72h window)', () => {
-    const updatedMs = baseNow.getTime() - (72 * 60 + 1) * 60 * 1000;
-    const req = { status: 'done', updated_at: new Date(updatedMs).toISOString() };
-
-    expect(isFinishedWithinCutoff(req, baseNow)).toBe(false);
-    expect(isRequestVisibleInAdmin(req, baseNow)).toBe(false);
-  });
-
-  it('keeps a done request visible if updated_at was bumped by an admin reply', () => {
-    // Created 10 days ago, closed 5 days ago, but admin replied 10 minutes ago
-    const req = {
-      status: 'done',
-      created_at: new Date(baseNow.getTime() - 10 * 24 * 3600 * 1000).toISOString(),
-      updated_at: new Date(baseNow.getTime() - 10 * 60 * 1000).toISOString(),
-    };
-
-    expect(isFinishedWithinCutoff(req, baseNow)).toBe(true);
-    expect(isRequestVisibleInAdmin(req, baseNow)).toBe(true);
-  });
-
-  it('keeps a reopened request (triaged) Active regardless of age', () => {
-    // Reopened request with old updated_at (e.g. 1 year ago) is still Active
-    const req = {
-      status: 'triaged',
-      created_at: new Date(baseNow.getTime() - 365 * 24 * 3600 * 1000).toISOString(),
-      updated_at: new Date(baseNow.getTime() - 365 * 24 * 3600 * 1000).toISOString(),
-    };
-
-    expect(isActiveRequest(req)).toBe(true);
-    expect(isRequestVisibleInAdmin(req, baseNow)).toBe(true);
+describe('getFinishedCutoffDate', () => {
+  it('is 72 hours before now', () => {
+    expect(getFinishedCutoffDate(new Date('2026-09-29T12:00:00.000Z'))).toBe('2026-09-26T12:00:00.000Z');
   });
 });
 

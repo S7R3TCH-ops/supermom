@@ -4,7 +4,7 @@
 > **Living document rule**: Update this file immediately after any meaningful task. Remove stale entries. Keep it accurate.
 > **Single source of truth**: CLAUDE.md is authoritative project state. Do NOT rely on memory files — they drift.
 > **Drift check (every session)**: Run `git log --oneline -10` and verify recent changes are documented here.
-> **Second-brain sync (every session, mandatory)**: This repo is tracked in `C:\Projects\second-brain\03-projects\active\supermom\`. Whether this session is running here directly (CLI or Antigravity) or was routed from second-brain, before ending the session update that project's `status.md` (current state) and `tasks.md` (next actions) to match what actually happened — same as if the session had been rooted in second-brain. Don't rely on this repo's own docs (this file, `HANDOFF_NEW_SESSION.md`) as the cross-session source of truth for planning/priorities; second-brain's `status.md`/`tasks.md` are. If you can't reach that folder from this session, say so explicitly instead of silently skipping the update.
+> **Second-brain sync (every session, mandatory)**: This repo is tracked in `C:\Projects\second-brain\03-projects\active\supermom\`. Whether this session is running here directly (CLI or Antigravity) or was routed from second-brain, before ending the session update that project's `status.md` (current state) and `tasks.md` (next actions) to match what actually happened — same as if the session had been rooted in second-brain. Don't rely on this repo's own docs as the cross-session source of truth for planning/priorities; second-brain's `status.md`/`tasks.md` are. If you can't reach that folder from this session, say so explicitly instead of silently skipping the update.
 > **Gemini handoff routing (standing rule, added 2026-07-15)**: When Joel says "execute the instructions/plan Gemini brainstormed" (or equivalent — no file path given), auto-look in `C:\Projects\second-brain\00-inbox\gemini\`, take the most recently modified `.md` file, read it, and execute — don't ask Joel for the path.
 > **Gemini access (updated 2026-10-19)**: Gemini/Antigravity started tests-only (Phase-0, 2026-07-16) and has been a branch-writer since 2026-09-25. Current write surface and git rules live in this repo's `GEMINI.md`; history in `second-brain/03-projects/active/supermom/decisions.md`.
 > **One project, no "v2" (2026-10-10, Joel)**: This repo is the only Supermom app. There is no Supermom v2. `C:\Projects\supermom2` is a parked Next.js rewrite scaffold (frozen 2026-07-07, also the creator-ops fork origin), not a second version of the app; describe it as "the rewrite scaffold", never "v2". The `supermom-v2.vercel.app` hostname is just the Vercel project's default domain for this same app.
@@ -69,8 +69,8 @@ React (Vite), Supabase (Auth + Postgres), Vercel, React Context state, inline st
 | `workers` | Business-scoped. `person_type` (`'worker'`/`'staff'`), `deleted_at` (soft-delete). No Supabase Auth — picker only. |
 | `skill_types` | Business-scoped skill catalog. |
 | `worker_skills` | Junction: `worker_id` → `skill_type_id` + `pay_rate`. |
-| `job_workers` | Per-job worker assignment (replaces `jobs.worker_id`/`worker_pay`/`worker_paid`). One row per worker on a job — `pay`, `paid`, `paid_at`, nullable `payout_id` FK to `worker_payouts`. Supports multiple workers per job. Migration run 2026-07-22. |
-| `worker_payouts` | One row per disbursement event to a Sidekick/Wingmom — `amount`, `payout_date`, `method`, `notes`. Can settle multiple `job_workers` rows at once (bundled payout). Migration run 2026-07-22. |
+| `job_workers` | Per-job worker assignment (replaces `jobs.worker_id`/`worker_pay`/`worker_paid`). One row per worker on a job — `pay`, `paid`, `paid_at`. `payout_id` is unused since v0.13.130 (drop planned). Supports multiple workers per job. Migration run 2026-07-22. |
+| `worker_payouts` | Unused: 0 rows, no code since v0.13.130 (drop planned, second-brain `T-supermom-cleanup`). |
 | `integrations` | OAuth tokens (Google Calendar). |
 | `error_logs` | Client + server error capture (source, severity, message, stack, context). Append-only, admin-viewable in Admin page. Migration run 2026-07-15. |
 | `client_requests` | In-app bug/idea intake from Sandra (`kind`, `title`, `body`, `context` jsonb, `status`). `notified_at`/`exported_at` track the email-Joel + pull-to-second-brain pipeline. **`admin_notes` is CLIENT-VISIBLE** (v0.13.77) — renders as "Joel's reply" in the owner's My requests sheet; never put private triage notes there. Migration `20260918010000_add_client_requests.sql`. |
@@ -101,8 +101,8 @@ React (Vite), Supabase (Auth + Postgres), Vercel, React Context state, inline st
 - `jobs.tax_enabled` is nullable: NULL = inherit from `business.tax_enabled`, true/false = explicit per-job override.
 
 ### Worker pay data model — READ THIS (added 2026-07-22)
-- `jobs.worker_id`/`worker_pay`/`worker_paid` are **dead columns** — code no longer reads or writes them. Worker assignment/pay/paid now lives in `job_workers` (see schema table above). Columns intentionally left in place in the DB, not dropped yet.
-- `src/data/jobWorkersRepo.js` is the repo layer: `fetchJobWorkers`, `fetchJobWorkersForJobs` (batch), `setJobWorkers` (replace-set, preserves `paid_at`/`payout_id` when a worker's paid state hasn't changed), `markJobWorkerPaid`, `createWorkerPayout` (bundled-payout plumbing, no UI wired to it yet).
+- `jobs.worker_id`/`worker_pay`/`worker_paid` are **dead columns** (0 rows hold a value, checked 2026-12-09; drop SQL is in second-brain `tasks.md` `T-supermom-cleanup`). Worker assignment/pay/paid now lives in `job_workers` (see schema table above). Columns intentionally left in place in the DB, not dropped yet.
+- `src/data/jobWorkersRepo.js` is the repo layer: `fetchJobWorkers`, `fetchJobWorkersForJobs` (batch), `setJobWorkers` (replace-set, preserves `paid_at` when a worker's paid state hasn't changed), `markJobWorkerPaid`.
 - `src/data/jobsRepo.js`'s `decorateJob` attaches a `workers[]` array to every job row, plus derived convenience fields from `workers[0]` (`worker_id`, `worker_name`, `worker_pay`, `worker_paid`, `assignee_type`) — the UI still only assigns one worker per job, so these singular fields keep every existing screen (JobDetailSheet, PostJobSheet, JobCard, FinancialMathBreakdown) working unchanged.
 - **Deliberately avoids PostgREST nested-embed selects** (e.g. `job_workers(worker_id, workers(name))`) on `job_workers.worker_id` — it's a brand-new FK and this codebase already avoids embedding fresh FKs elsewhere (`workersRepo.js`'s `fetchWorkersWithSkills`) since PostgREST's schema cache isn't guaranteed to have picked it up. Batch-fetch + merge in JS instead.
 - `computeJobFinancials`'s `workerCost` now sums `pay` across a `job.workers[]` array (was a single `worker_pay` scalar) — still informational only, never added to the client-facing total. `Finance.jsx`'s `workerCostItems` flatMaps over each job's `workers[]`, one line item per worker, preserving the existing accrual semantics (`profit = revenue − expenses − workerCosts`, summed regardless of `paid` status).
@@ -147,7 +147,14 @@ PWA manifest lives in `vite.config.js` (VitePWA plugin); icons have `#FC4693` pi
 ---
 
 
-## Current version: 0.13.129 - Dec 9, 2026 (recurring-job save fix, Wingmom jobs)
+## Current version: 0.13.130 - Dec 10, 2026 (recurring date change, code cleanup)
+
+**v0.13.130** (**NOT pushed**, branch `claude/cleanup-2026-12-10`; no migration). Full: `docs/changelog/v0.13.130.md`.
+- **A new date on a recurring visit moves only that visit**, even with "This and future" / "All in series" (Joel, 2026-12-09). In a series save the edited visit is written last, so a failed save can be repeated.
+- Removed everything proven unused: Home clock-in timer and location tracking, unrendered components, unused AI actions and geocoding, helper payout code, one-off scripts, old docs and images.
+- The ✦ chat button opens through `AiChatSheetContext` in `LogoBar.jsx`: it IS used, don't remove it.
+
+### Previous: 0.13.129 - Dec 9, 2026 (recurring-job save fix, Wingmom jobs)
 
 **v0.13.129** (**LIVE on origin/main `67d6167` since 2026-12-09; migration `supabase/migrations/20261210010000_owner_attending.sql` RUN on prod 2026-12-09 and verified; not phone-checked**). Full: `docs/changelog/v0.13.129.md`.
 - **A "This and future" / "All in series" save writes only what changed** (`src/lib/seriesEdit.js`: `buildSeriesChanges`, `seriesMoneyPatch`). Never pass a whole job patch to `updateJob` with a series scope: it goes to every visit. Money goes in the 4th argument and is worked out per visit.
@@ -204,7 +211,6 @@ PWA manifest lives in `vite.config.js` (VitePWA plugin); icons have `#FC4693` pi
 
 **v0.13.116** (LIVE 2026-10-14, `fe3890e`): one Google event per job (`docs/changelog/v0.13.116.md`).
 - **Open:** Joel runs the Katie repair `--apply` for Sandra's business; delete QA event `rcg8f94t` by hand; smoke-check (move a QA job, expect one event).
-- **Do not run** `scripts/sync-upcoming-gcal.mjs` until it reuses the deterministic id.
 
 Older versions: docs/changelog/v0.13.97-to-v0.13.115.md, docs/changelog/, docs/archive/CHANGELOG-v0.13-archive.md; full history: git log -- CLAUDE.md
 

@@ -10,6 +10,7 @@ import { ToastProvider } from './context/ToastContext';
 import { AuthProvider } from './context/Auth';
 import { useAuth } from './context/AuthContext';
 import { ViewpointProvider, useViewpoint } from './context/ViewpointContext';
+import ViewpointBanner from './components/layout/ViewpointBanner';
 import { NewJobSheetProvider } from './context/NewJobSheet';
 import { NewClientSheetProvider } from './context/NewClientSheet';
 import { JobDetailSheetProvider } from './context/JobDetailSheet';
@@ -18,7 +19,6 @@ import { PostJobSheetProvider } from './context/PostJobSheet';
 import { EditClientSheetProvider } from './context/EditClientSheet';
 import { AiChatSheetProvider } from './context/AiChatSheet';
 import { RequestSheetProvider } from './context/RequestSheet';
-import { GeofenceProvider } from './context/GeofenceContext';
 import ScrollToTop from './components/ScrollToTop';
 import LogoBar from './components/layout/LogoBar';
 import BottomNav from './components/layout/BottomNav';
@@ -118,7 +118,6 @@ class ErrorBoundary extends Component {
   }
 }
 
-const PalettePreview = lazy(() => import('./pages/PalettePreview'));
 const Home = lazy(() => import('./pages/Home'));
 const Calendar = lazy(() => import('./pages/Calendar'));
 const Clients = lazy(() => import('./pages/Clients'));
@@ -129,24 +128,6 @@ const Settings = lazy(() => import('./pages/Settings'));
 const Admin = lazy(() => import('./pages/Admin'));
 const InvoiceView = lazy(() => import('./pages/InvoiceView'));
 const Search = lazy(() => import('./pages/Search'));
-
-function ViewpointBanner() {
-  const { viewingAsName, reset } = useViewpoint();
-  if (!viewingAsName) return null;
-  return (
-    <div style={{
-      background: '#1a0a0a', color: '#fca5a5', padding: '6px 12px',
-      fontSize: 11, fontWeight: 700, display: 'flex', justifyContent: 'space-between',
-      alignItems: 'center', borderBottom: '1px solid #7f1d1d', zIndex: 1100
-    }}>
-      <span>✦ VIEWING AS: {viewingAsName.toUpperCase()}</span>
-      <button onClick={reset} style={{
-        background: '#7f1d1d', color: 'white', border: 'none',
-        padding: '2px 8px', borderRadius: 4, fontSize: 10, fontWeight: 800, cursor: 'pointer'
-      }}>RESET</button>
-    </div>
-  );
-}
 
 const NAV_ROUTES = ['/', '/calendar', '/clients', '/finance'];
 
@@ -308,7 +289,6 @@ function AuthedShell() {
               <Route path="/settings" element={<ErrorBoundary><Settings /></ErrorBoundary>} />
               <Route path="/admin" element={<ErrorBoundary><Admin /></ErrorBoundary>} />
               <Route path="/search" element={<ErrorBoundary><Search /></ErrorBoundary>} />
-              <Route path="/preview" element={<ErrorBoundary><PalettePreview /></ErrorBoundary>} />
             </Routes>
           </Suspense>
         </div>
@@ -495,9 +475,7 @@ function Gate() {
                 <FinanceDetailSheetProvider>
                   <AiChatSheetProvider>
                     <RequestSheetProvider>
-                      <GeofenceProvider>
-                        <AuthedShell />
-                      </GeofenceProvider>
+                      <AuthedShell />
                     </RequestSheetProvider>
                   </AiChatSheetProvider>
                 </FinanceDetailSheetProvider>

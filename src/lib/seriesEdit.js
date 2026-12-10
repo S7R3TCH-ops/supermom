@@ -17,19 +17,30 @@ const cleanCosts = (costs) => (costs ?? [])
   .map(c => ({ amount: num(c.amount), description: c.description || '' }));
 const sameCost = (a) => (b) => a.amount === b.amount && a.description === b.description;
 
+/** Items of `a` not in `b`, counting repeats. */
+const minus = (a, b) => {
+  const rest = [...b];
+  return a.filter(x => {
+    const at = rest.findIndex(sameCost(x));
+    if (at >= 0) rest.splice(at, 1);
+    return at < 0;
+  });
+};
+
 /**
  * The same extra-cost edit, applied to another visit's own list:
  *   removed -> taken off visits that have it; added -> added (once, so a retry is safe);
- *   new amount on the same description -> changed only on visits that have the old one.
+ *   new amount or new name on an existing cost -> changed only on visits that have the old one.
  */
 function applyCostEdit(own, opened, edited) {
-  const removed = opened.filter(o => !edited.some(sameCost(o)));
-  const added = edited.filter(e => !opened.some(sameCost(e)));
-  let out = cleanCosts(own);
-  for (const old of removed) {
-    const at = added.findIndex(a => a.description === old.description);
-    const replacement = at >= 0 ? added.splice(at, 1) : [];
-    out = out.flatMap(c => (sameCost(old)(c) ? replacement : [c]));
+  const added = minus(edited, opened);
+  const out = cleanCosts(own);
+  for (const old of minus(opened, edited)) {
+    const byName = added.findIndex(a => a.description === old.description);
+    const pair = byName >= 0 ? byName : added.findIndex(a => a.amount === old.amount);
+    const replacement = pair >= 0 ? added.splice(pair, 1) : [];
+    const at = out.findIndex(sameCost(old));
+    if (at >= 0) out.splice(at, 1, ...replacement);
   }
   return [...out, ...added.filter(a => !out.some(sameCost(a)))];
 }
@@ -37,10 +48,11 @@ function applyCostEdit(own, opened, edited) {
 /**
  * Compares the edit form with how it looked when it was opened.
  * Returns { patch, money }: `patch` for updateJob, `money` (or null) for seriesMoneyPatch.
- * worker_paid is in `patch` only when ticked/unticked; updateJob applies it to the edited visit only.
+ * worker_paid and scheduled_date are in `patch` only when changed; updateJob applies them to the edited visit only.
  */
 export function buildSeriesChanges(opened, form) {
   const patch = {};
+  if (form.scheduled_date !== opened.scheduled_date) patch.scheduled_date = form.scheduled_date;
   if ((form.scheduled_time || '').slice(0, 5) !== (opened.scheduled_time || '').slice(0, 5)) {
     patch.scheduled_time = form.scheduled_time;
   }

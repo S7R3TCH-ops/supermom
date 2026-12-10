@@ -191,7 +191,6 @@ export interface DisplayJob {
   voice_note: string | null;
   ai_context: Record<string, unknown>;
   recurrence_rule: string | null;
-  gcal_event_id: string | null;
   is_deleted: boolean;
   issued_credit: number;
   credit_paid: number;
@@ -439,7 +438,6 @@ export function toDisplayJob(
     voice_note: (jobRow.ai_context as Record<string, unknown>)?.voice_note as string ?? null,
     ai_context: (jobRow.ai_context as Record<string, unknown>) || {},
     recurrence_rule: ((jobRow.ai_context as Record<string, unknown>)?.recurrence_rule as string) ?? null,
-    gcal_event_id: (jobRow.calendar_event_id as string) ?? null,
     is_deleted: !!(jobRow.deleted_at),
     issued_credit: creditsByJobId[jobRow.id as string] || 0,
     credit_paid: (creditPaidByJobId && creditPaidByJobId[jobRow.id as string]) || 0,

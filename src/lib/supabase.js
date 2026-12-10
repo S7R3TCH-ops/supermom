@@ -16,7 +16,7 @@ export const supabase = createClient(url ?? '', anonKey ?? '', {
 export const hasSupabaseConfig = Boolean(url && anonKey);
 
 /** Current session's access token, for Authorization headers on /api/* calls. */
-export async function getAccessToken() {
+async function getAccessToken() {
   const { data: { session } = {} } = await supabase.auth.getSession();
   return session?.access_token ?? null;
 }

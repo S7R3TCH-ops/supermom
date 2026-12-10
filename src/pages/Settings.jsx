@@ -910,14 +910,11 @@ export default function Settings() {
 // FK-safe deletion order: leaf tables first so no constraint violations
 const RESET_TABLES = [
   'audit_log',
-  'communication_log',
-  'notification_log',
   'payments',
   'invoice_jobs',
   'invoices',
   'jobs',
   'job_templates',
-  'template_schedule',
   'clients',
   'expense_log',
   'workers',

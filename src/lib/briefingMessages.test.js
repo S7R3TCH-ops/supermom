@@ -3,7 +3,6 @@ import { getBriefingMessage } from './briefingMessages';
 
 const BASE = {
   allDone: false,
-  activeJob: null,
   next: null,
   now: new Date('2026-12-09T14:00:00'),
   todayJobs: [],

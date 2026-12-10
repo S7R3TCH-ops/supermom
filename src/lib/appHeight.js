@@ -32,7 +32,7 @@
 // show/hide (~50-100px) — stay well under keyboard height (~250-300px), so a
 // 150px threshold separates them without misfiring on rotation (innerHeight
 // and visualViewport shift together there, delta stays ~0).
-export const KEYBOARD_DELTA_PX = 150
+const KEYBOARD_DELTA_PX = 150
 
 /** Pure: how many px the on-screen keyboard is eating, or 0 if none/unavailable.
  * Single source of truth — appHeight.js and useKeyboardFocus.js both key off this

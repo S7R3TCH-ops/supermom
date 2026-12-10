@@ -269,86 +269,6 @@ Generate an estimate in hours (decimal). Return ONLY a JSON object in this forma
   }
 }
 
-async function localPrepNote(supabase, clientId) {
-  try {
-    const { data: client } = await supabase.from('clients').select('first_name, notes, ai_context').eq('id', clientId).single();
-    const { data: jobs } = await supabase.from('jobs').select('service_name, scheduled_date').eq('client_id', clientId).eq('job_status', 'Completed').limit(3);
-    const name = client?.first_name || 'Client';
-    const lastJob = jobs?.[0];
-    const prefs = client?.ai_context?.prefs || client?.notes || 'no special requests';
-    const summary = `[Simulated] ${name} usually prefers a ${client?.ai_context?.style || 'professional'} approach. ${lastJob ? `Last time you handled a ${lastJob.service_name} for them on ${lastJob.scheduled_date}.` : 'This is a relatively new client relationship.'} Keep an eye out for their preference regarding ${prefs.toLowerCase().slice(0, 50)}...`;
-    return { summary, isMock: true };
-  } catch (e) {
-    return { summary: "Ready to help with your next session. Remember to check the client's specific preferences in their profile.", isMock: true };
-  }
-}
-
-async function prepNote(req, res, supabase, gemini) {
-  const { clientId, businessProfile } = req.body;
-  if (!clientId) return res.status(400).json({ error: 'Missing clientId' });
-
-  if (!gemini) {
-    console.warn('[prep-note] No GEMINI_API_KEY found. Using simulated briefing fallback.');
-    return res.status(200).json(await localPrepNote(supabase, clientId));
-  }
-
-  const { data: client, error: clientErr } = await supabase
-    .from('clients')
-    .select('first_name, last_name, notes, ai_context')
-    .eq('id', clientId)
-    .single();
-  if (clientErr) throw new Error(`Client fetch failed: ${clientErr.message}`);
-  if (!client) throw new Error('Client not found');
-
-  const { data: jobs, error: jobsErr } = await supabase
-    .from('jobs')
-    .select('scheduled_date, scheduled_time, service_name, job_notes, completion_notes')
-    .eq('client_id', clientId)
-    .eq('job_status', 'Completed')
-    .is('deleted_at', null)
-    .order('scheduled_date', { ascending: false })
-    .order('scheduled_time', { ascending: false })
-    .limit(5);
-  if (jobsErr) throw new Error(`Jobs fetch failed: ${jobsErr.message}`);
-
-  const style = businessProfile?.ai_profile?.style || 'professional';
-  const ownerName = businessProfile?.owner_name || 'the business owner';
-  const clientName = [client.first_name, client.last_name].filter(Boolean).join(' ');
-  const historyText = jobs.length > 0
-    ? jobs.map(j => {
-        const notesParts = [];
-        if (j.job_notes) notesParts.push(`prep: ${j.job_notes}`);
-        if (j.completion_notes) notesParts.push(`wrap: ${j.completion_notes}`);
-        const notesText = notesParts.length > 0 ? ` (${notesParts.join(' | ')})` : '';
-        return `- ${j.scheduled_date}: ${j.service_name}${notesText}`;
-      }).join('\n')
-    : 'No previous completed jobs found.';
-  const learned = client.ai_context?.learned;
-  const learnedBlock = learned?.synthesis_note
-    ? `\nLearned patterns: ${learned.synthesis_note}${learned.behavioral_flags?.length ? `\nFlags: ${learned.behavioral_flags.join(', ')}` : ''}${learned.preferred_time_of_day ? `\nPrefers ${learned.preferred_time_of_day} appointments.` : ''}`
-    : '';
-
-  const prompt = `You are an AI assistant for ${ownerName}, a busy business owner.
-Your goal is to provide a concise, conversational 3-4 sentence briefing for her upcoming job with ${clientName}.
-
-Client Notes: ${client.notes || 'None'}${learnedBlock}
-
-Recent Job History:
-${historyText}
-
-Style Guidance: Use a ${style} tone.
-
-Generate the briefing now. Focus on patterns, preferences, or things she should remember from last time. Keep it to 3-4 sentences.`;
-
-  try {
-    const summary = await generateText(gemini, prompt, 300);
-    return res.status(200).json({ summary });
-  } catch (e) {
-    console.warn('[prep-note] Gemini call failed, using local fallback.', e.message);
-    return res.status(200).json(await localPrepNote(supabase, clientId));
-  }
-}
-
 async function summarizeCarriedNote(req, res, supabase, gemini) {
   const { priorNote, newNote } = req.body;
   if (!priorNote || !newNote) return res.status(400).json({ error: 'Missing priorNote or newNote' });
@@ -397,13 +317,6 @@ Return ONLY the rewritten fragment, nothing else.`;
     console.warn('[summarizeSubject] Gemini call failed, using raw title.', e.message);
     return fallback;
   }
-}
-
-async function transcribeVoiceNote(req, res, supabase) {
-  const { filePath } = req.body;
-  if (!filePath) return res.status(400).json({ error: 'Missing filePath' });
-  // TODO: download from job-assets bucket → OpenAI Whisper → return transcript
-  return res.json({ transcript: '', note: 'transcription not yet implemented' });
 }
 
 // ── client-brief / day-brief (agentic AI summaries, §3 of the design doc) ──
@@ -1672,10 +1585,8 @@ export default async function handler(req, res) {
   try {
     if (action === 'enrich-client') return await enrichClient(req, res, supabase, gemini);
     if (action === 'estimate-duration') return await estimateDuration(req, res, supabase, gemini);
-    if (action === 'prep-note') return await prepNote(req, res, supabase, gemini);
     if (action === 'test-persona') return await testPersona(req, res, gemini);
     if (action === 'summarize-carried-note') return await summarizeCarriedNote(req, res, supabase, gemini);
-    if (action === 'transcribe-voice-note') return await transcribeVoiceNote(req, res, supabase);
     if (action === 'notify-request') return await notifyRequest(req, res, supabase, auth, gemini);
     if (action === 'notify-request-done') return await notifyRequestDone(req, res, supabase, auth, gemini);
     if (action === 'notify-request-reply') return await notifyRequestReply(req, res, supabase, auth, gemini);

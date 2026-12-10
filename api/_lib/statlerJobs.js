@@ -18,7 +18,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 // model (or a caller) sends is ignored, never written.
 export const EDITABLE_ARGS = ['job_id', 'date', 'time', 'duration_hours', 'service', 'description'];
 
-export function normalizeTime(time) {
+function normalizeTime(time) {
   if (!time || typeof time !== 'string') return time;
   const match = time.toLowerCase().trim().match(/^(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)$/);
   if (!match) return time;

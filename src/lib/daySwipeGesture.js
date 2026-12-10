@@ -4,8 +4,8 @@
  * touch events or a DOM.
  */
 
-export const DECIDE_THRESHOLD_PX = 8;
-export const COMMIT_THRESHOLD_PX = 50;
+const DECIDE_THRESHOLD_PX = 8;
+const COMMIT_THRESHOLD_PX = 50;
 export const SNAP_MS = 380;
 
 /**

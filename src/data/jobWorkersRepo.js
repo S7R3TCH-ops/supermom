@@ -1,7 +1,5 @@
-// Data-access layer for job_workers (per-job worker assignment + pay) and
-// worker_payouts (disbursement ledger). Replaces the old flat
-// jobs.worker_id/worker_pay/worker_paid columns — see docs/plans (worker pay
-// data model backend pass).
+// Data-access layer for job_workers (per-job worker assignment + pay).
+// Replaces the old flat jobs.worker_id/worker_pay/worker_paid columns.
 //
 // Deliberately avoids PostgREST nested-embed selects (e.g. `workers(name)`)
 // on the job_workers.worker_id FK — it's a brand-new FK as of this migration,
@@ -32,7 +30,7 @@ export async function fetchJobWorkers(jobId) {
   if (!businessId || !jobId) return [];
   const { data, error } = await supabase
     .from('job_workers')
-    .select('id, worker_id, pay, paid, paid_at, payout_id')
+    .select('id, worker_id, pay, paid, paid_at')
     .eq('job_id', jobId)
     .eq('business_id', businessId);
   if (error) throw error;
@@ -45,7 +43,7 @@ export async function fetchJobWorkersForJobs(jobIds, businessId) {
   if (!jobIds || jobIds.length === 0) return {};
   const { data, error } = await supabase
     .from('job_workers')
-    .select('id, job_id, worker_id, pay, paid, paid_at, payout_id')
+    .select('id, job_id, worker_id, pay, paid, paid_at')
     .in('job_id', jobIds)
     .eq('business_id', businessId);
   if (error) throw error;
@@ -60,15 +58,14 @@ export async function fetchJobWorkersForJobs(jobIds, businessId) {
 
 // Replace all job_workers rows for a job (delete + re-insert) — same pattern
 // as workersRepo's setWorkerSkills. `workers` is [{ worker_id, pay, paid }].
-// Preserves each worker's existing paid_at/payout_id when their paid state
-// hasn't changed (e.g. editing a job's notes shouldn't restamp or sever a
-// payout for a worker who was already marked paid) — only stamps a fresh
+// Preserves each worker's existing paid_at when their paid state hasn't changed
+// (e.g. editing a job's notes shouldn't restamp it) — only stamps a fresh
 // paid_at when paid is newly flipping true right here.
 export async function setJobWorkers(jobId, businessId, workers) {
   if (!businessId) throw new Error('No business');
   const { data: existing, error: exErr } = await supabase
     .from('job_workers')
-    .select('worker_id, paid, paid_at, payout_id')
+    .select('worker_id, paid, paid_at')
     .eq('job_id', jobId)
     .eq('business_id', businessId);
   if (exErr) throw exErr;
@@ -93,49 +90,24 @@ export async function setJobWorkers(jobId, businessId, workers) {
       pay: w.pay != null && w.pay !== '' ? Number(w.pay) : null,
       paid,
       paid_at: paid ? (paidChanged ? new Date().toISOString() : prior.paid_at) : null,
-      payout_id: paidChanged ? null : (prior?.payout_id ?? null),
     };
   });
-  const { data, error } = await supabase.from('job_workers').insert(rows).select('id, worker_id, pay, paid, paid_at, payout_id');
+  const { data, error } = await supabase.from('job_workers').insert(rows).select('id, worker_id, pay, paid, paid_at');
   if (error) throw error;
   return attachWorkerNames(data ?? []);
 }
 
 // Flips paid/paid_at for every job_workers row on a job — powers the "Team
 // Member Paid?" toggle. Current UI is single-worker-per-job, so in practice
-// this touches at most one row. Clears payout_id — a manual toggle isn't a
-// bundled-payout settlement.
+// this touches at most one row.
 export async function markJobWorkerPaid(jobId, paid) {
   const businessId = await getCurrentBusinessId();
   const { error } = await supabase
     .from('job_workers')
-    .update({ paid: !!paid, paid_at: paid ? new Date().toISOString() : null, payout_id: null })
+    .update({ paid: !!paid, paid_at: paid ? new Date().toISOString() : null })
     .eq('job_id', jobId)
     .eq('business_id', businessId);
   if (error) throw error;
-}
-
-// Bundles one or more job_workers rows into a single disbursement — the
-// deferred "pay out multiple jobs at once" flow. No UI calls this yet this
-// pass; the data model/repo function exist now since it's pure backend
-// plumbing (see docs/plans).
-export async function createWorkerPayout(businessId, workerId, { amount, payout_date, method, notes }, jobWorkerIds) {
-  const { data: payout, error: payoutErr } = await supabase
-    .from('worker_payouts')
-    .insert({ business_id: businessId, worker_id: workerId, amount, payout_date, method, notes })
-    .select()
-    .single();
-  if (payoutErr) throw payoutErr;
-
-  if (jobWorkerIds && jobWorkerIds.length > 0) {
-    const { error: linkErr } = await supabase
-      .from('job_workers')
-      .update({ payout_id: payout.id, paid: true, paid_at: new Date().toISOString() })
-      .in('id', jobWorkerIds)
-      .eq('business_id', businessId);
-    if (linkErr) throw linkErr;
-  }
-  return payout;
 }
 
 function rowToJobWorker(row, worker) {
@@ -147,6 +119,5 @@ function rowToJobWorker(row, worker) {
     pay: row.pay ?? null,
     paid: !!row.paid,
     paid_at: row.paid_at ?? null,
-    payout_id: row.payout_id ?? null,
   };
 }

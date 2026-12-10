@@ -22,9 +22,6 @@ async function reset() {
   // 2. Clear all business-related tables
   const tables = [
     'audit_log',
-    'communication_log',
-    'notification_log',
-    'template_schedule',
     'invoice_jobs',
     'invoices',
     'payments',
@@ -36,7 +33,6 @@ async function reset() {
     'worker_skills', // must come before workers + skill_types
     'workers',       // must come before businesses
     'skill_types',   // must come before businesses
-    'config'
   ];
 
   for (const table of tables) {

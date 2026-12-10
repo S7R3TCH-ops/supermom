@@ -42,7 +42,7 @@ describe('mergeAiContextForJobSave', () => {
 describe('omitKeys / PER_JOB_AI_CONTEXT_KEYS', () => {
   it('strips per-visit keys but leaves business fields', () => {
     const out = omitKeys(
-      { gcal_event_id: 'e', drive_to: {}, drive_to_live: {}, clock_in_time: 1, payment_method: 'Cash' },
+      { gcal_event_id: 'e', drive_to: {}, drive_to_live: {}, payment_method: 'Cash' },
       PER_JOB_AI_CONTEXT_KEYS,
     );
     expect(out).toEqual({ payment_method: 'Cash' });

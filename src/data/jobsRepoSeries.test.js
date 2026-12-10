@@ -168,7 +168,7 @@ describe('updateJob series: only what changed reaches the other visits', () => {
   const biz = { id: 'biz-1', hst_rate: 13, tax_enabled: false, hourly_rate: 60 };
   const money = { pricing_type: 'Flat', flat_rate: 100, estimated_hours: 2, additional_costs_json: [], tax_enabled: false, subtotal: 100, hst_amount: 0, total_amount: 100, payment_status: '' };
   const W = ['w1', 'w2'].map(id => ({ id, business_id: 'biz-1', name: id, person_type: 'worker' }));
-  const jw = (job_id, worker_id, extra = {}) => ({ id: `jw-${job_id}`, business_id: 'biz-1', job_id, worker_id, pay: 40, paid: false, paid_at: null, payout_id: null, ...extra });
+  const jw = (job_id, worker_id, extra = {}) => ({ id: `jw-${job_id}`, business_id: 'biz-1', job_id, worker_id, pay: 40, paid: false, paid_at: null, ...extra });
   const job = id => fake.db.jobs.find(j => j.id === id);
   const helper = id => fake.db.job_workers.find(r => r.job_id === id);
 
@@ -222,6 +222,22 @@ describe('updateJob series: only what changed reaches the other visits', () => {
     expect(job('j3').owner_attending).toBe(true);
     expect(helper('j1')).toBeUndefined();
     expect(helper('j3').worker_id).toBe('w1');
+  });
+
+  it('a new date moves only the edited visit and clears its drive time', async () => {
+    fake = createFakeSupabase({ jobs: [visit(1), visit(2), visit(3)] });
+    await updateJob('j2', { scheduled_date: '2026-12-20', scheduled_time: '10:00' }, 'future');
+    expect(['j1', 'j2', 'j3'].map(id => [job(id).scheduled_date, job(id).scheduled_time])).toEqual([
+      ['2026-12-01', '09:00:00'], ['2026-12-20', '10:00:00'], ['2026-12-03', '10:00:00'],
+    ]);
+    expect(job('j2').ai_context).toEqual({ payment_method: 'Cash' });
+    expect(job('j3').ai_context.drive_to).toBeDefined();
+  });
+
+  it('saves the edited visit last, so saving again after a failure repeats the whole change', async () => {
+    fake = createFakeSupabase({ jobs: [visit(1), visit(2)] });
+    await updateJob('j1', { service_name: 'Deep Clean' }, 'all');
+    expect(fake.writes.filter(w => w.table === 'jobs').map(w => w.ids[0])).toEqual(['j2', 'j1']);
   });
 
   it('a tick-only change skips visits without a helper', async () => {

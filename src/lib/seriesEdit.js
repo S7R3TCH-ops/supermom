@@ -29,7 +29,7 @@ const minus = (a, b) => {
 
 /**
  * The same extra-cost edit, applied to another visit's own list:
- *   removed -> taken off visits that have it; added -> added (once, so a retry is safe);
+ *   removed -> taken off visits that have it (never below the count left here, so a retry is safe); added -> added (once, so a retry is safe);
  *   new amount or new name on an existing cost -> changed only on visits that have the old one.
  */
 function applyCostEdit(own, opened, edited) {
@@ -40,7 +40,8 @@ function applyCostEdit(own, opened, edited) {
     const pair = byName >= 0 ? byName : added.findIndex(a => a.amount === old.amount);
     const replacement = pair >= 0 ? added.splice(pair, 1) : [];
     const at = out.findIndex(sameCost(old));
-    if (at >= 0) out.splice(at, 1, ...replacement);
+    const count = (list) => list.filter(sameCost(old)).length;
+    if (count(out) > count(edited)) out.splice(at, 1, ...replacement);
   }
   return [...out, ...added.filter(a => !out.some(sameCost(a)))];
 }

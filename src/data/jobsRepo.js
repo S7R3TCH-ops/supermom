@@ -379,7 +379,7 @@ export async function updateJob(id, patch, seriesAction = 'this', series = {}) {
   if (fErr) throw fErr;
   if (!job.template_id) throw new Error('This job is not part of a series. Reopen it and try again.');
 
-  // The date is never shared with the other visits (see movesDate below)
+  // The date is never shared with the other visits (see the last write below)
   const seriesPatchBase = { ...cleanPatch };
   delete seriesPatchBase.scheduled_date;
   let aiContextPatch = null;
@@ -420,11 +420,12 @@ export async function updateJob(id, patch, seriesAction = 'this', series = {}) {
   // Another visit whose helper was already paid keeps that helper (and its "I'm going too").
   const keepsPaidHelper = (jobId) => jobId !== id && !!currentWorkers[jobId]?.[0]?.paid;
 
+  const saveAgain = (err) => {
+    throw new Error(`Not every visit was saved. Tap Save again. (${err.message})`);
+  };
+
   const writeVisit = async (tj) => {
     const jobPatch = { ...seriesPatchBase, ...(money ? seriesMoneyPatch(tj, money, business, tj.id === id) : {}) };
-    // A new date moves only the edited visit (Joel, 2026-12-09); its drive time is then stale.
-    const movesDate = tj.id === id && 'scheduled_date' in cleanPatch && cleanPatch.scheduled_date !== tj.scheduled_date;
-    if (movesDate) jobPatch.scheduled_date = cleanPatch.scheduled_date;
     // The tick belongs to a visit with a helper: a tick-only change skips visits without one.
     if (hasWorkerReassignment ? keepsPaidHelper(tj.id) : !currentWorkers[tj.id]) delete jobPatch.owner_attending;
     // An edited note is a new note: reopen it on visits where the old one was marked Done.
@@ -438,9 +439,8 @@ export async function updateJob(id, patch, seriesAction = 'this', series = {}) {
     // A moved service address invalidates this visit's cached drive time to it. drive_to* are
     // per-visit keys that never propagate, so each target is stripped here (the edited visit
     // included). Unchanged address: keep the cache (a recompute is a paid Maps call).
-    const movesPlace = 'service_location' in seriesPatchBase
-      && serviceLocationAddress(seriesPatchBase.service_location) !== serviceLocationAddress(tj.service_location);
-    if (movesDate || movesPlace) {
+    if ('service_location' in seriesPatchBase
+      && serviceLocationAddress(seriesPatchBase.service_location) !== serviceLocationAddress(tj.service_location)) {
       const { drive_to: _d, drive_to_live: _dl, ...rest } = jobPatch.ai_context ?? tj.ai_context ?? {};
       jobPatch.ai_context = rest;
     }
@@ -457,15 +457,11 @@ export async function updateJob(id, patch, seriesAction = 'this', series = {}) {
     return updated;
   };
 
-  // Visits are separate writes, so a failure can leave some done. The edited visit goes last: until
-  // it is saved, "future" and "what changed" still read the same, so saving again repeats the change.
-  const data = await (async () => {
-    const others = await Promise.all(targetJobs.filter(tj => tj.id !== id).map(writeVisit));
-    const edited = await Promise.all(targetJobs.filter(tj => tj.id === id).map(writeVisit));
-    return [...edited, ...others];
-  })().catch((err) => {
-    throw new Error(`Not every visit was saved. Tap Save again. (${err.message})`);
-  });
+  // These are separate writes, so a failure can leave some done and the owner saves again. The
+  // edited visit goes after the others because "what changed" in ai_context is read from it.
+  const others = await Promise.all(targetJobs.filter(tj => tj.id !== id).map(writeVisit)).catch(saveAgain);
+  const edited = await Promise.all(targetJobs.filter(tj => tj.id === id).map(writeVisit)).catch(saveAgain);
+  const data = [...edited, ...others];
 
   assertWrote(data, 'updateJob:series');
 
@@ -485,7 +481,7 @@ export async function updateJob(id, patch, seriesAction = 'this', series = {}) {
         pay: worker_pay !== undefined ? worker_pay : (cur?.pay ?? null),
         paid: isEdited && worker_paid !== undefined ? worker_paid : keptPaid, // paid is per visit
       }]);
-    }));
+    })).catch(saveAgain);
   }
 
   // 'all' also changes the template itself, again only the fields that changed.
@@ -504,8 +500,23 @@ export async function updateJob(id, patch, seriesAction = 'this', series = {}) {
         .update(templatePatch)
         .eq('id', job.template_id)
         .eq('business_id', businessId);
-      if (tplErr) throw tplErr;
+      if (tplErr) saveAgain(tplErr);
     }
+  }
+
+  // A new date moves only the edited visit (Joel, 2026-12-09), and is the very last write: "future"
+  // counts from this visit's stored date, so saving again after a failure must still find the old one.
+  if ('scheduled_date' in cleanPatch && cleanPatch.scheduled_date !== job.scheduled_date) {
+    const { drive_to: _d, drive_to_live: _dl, ...ai_context } = edited[0].ai_context ?? {};
+    const { data: moved, error: moveErr } = await supabase
+      .from('jobs')
+      .update({ scheduled_date: cleanPatch.scheduled_date, ai_context, updated_at: new Date().toISOString() })
+      .eq('id', id)
+      .eq('business_id', businessId)
+      .select()
+      .single();
+    if (moveErr) saveAgain(moveErr);
+    Object.assign(edited[0], moved);
   }
 
   // Every affected visit, awaited: closing the app mid-way would leave the rest stale in Google.

@@ -234,6 +234,24 @@ describe('updateJob series: only what changed reaches the other visits', () => {
     expect(job('j3').ai_context.drive_to).toBeDefined();
   });
 
+  it.each([['later', '2026-12-20'], ['earlier', '2026-11-20']])('a failed helper save keeps the old date, so saving again reaches the same visits (moved %s)', async (_, newDate) => {
+    const workers = [{ id: 'w1', business_id: 'biz-1', name: 'Pat Lee', person_type: 'worker' }];
+    fake = createFakeSupabase({ jobs: [visit(1), visit(2), visit(3)], workers });
+    const origFrom = fake.supabase.from;
+    let failing = true;
+    fake.supabase.from = (t) => {
+      if (t === 'job_workers' && failing && fake.writes.some(w => w.table === 'jobs')) throw new Error('network down');
+      return origFrom(t);
+    };
+    const save = () => updateJob('j2', { scheduled_date: newDate, worker_id: 'w1' }, 'future');
+    await expect(save()).rejects.toThrow(/Tap Save again/);
+    expect(job('j2').scheduled_date).toBe('2026-12-02');
+    failing = false;
+    await save();
+    expect(job('j2').scheduled_date).toBe(newDate);
+    expect(fake.db.job_workers.map(r => r.job_id).sort()).toEqual(['j2', 'j3']);
+  });
+
   it('saves the edited visit last, so saving again after a failure repeats the whole change', async () => {
     fake = createFakeSupabase({ jobs: [visit(1), visit(2)] });
     await updateJob('j1', { service_name: 'Deep Clean' }, 'all');

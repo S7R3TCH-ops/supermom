@@ -94,7 +94,9 @@ describe('seriesMoneyPatch: visits that differ', () => {
   });
   it('removing one of two identical costs removes one', () => {
     const two = [cost(10, 'Bags'), cost(10, 'Bags')];
-    expect(costsAfter(two, two, [cost(10, 'Bags')])).toEqual([cost(10, 'Bags')]);
+    const once = costsAfter(two, two, [cost(10, 'Bags')]);
+    expect(once).toEqual([cost(10, 'Bags')]);
+    expect(costsAfter(once, two, [cost(10, 'Bags')])).toEqual(once); // saving again changes nothing
   });
   it('the edited visit gets exactly what the form shows', () => {
     const list = [cost(10, 'Bags'), cost(10, 'Bags')];

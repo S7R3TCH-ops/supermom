@@ -43,6 +43,7 @@ export default function Home() {
   const bizCtx = useBusiness();
   const aiEnabled = useAiEnabled();
   const { briefs } = useAiBriefs();
+  // Also scrolls focused fields into view for sheets opened over Home that don't use the hook (PostJobSheet).
   const isKeyboardFocused = useKeyboardFocus();
   const [searchParams, setSearchParams] = useSearchParams();
 

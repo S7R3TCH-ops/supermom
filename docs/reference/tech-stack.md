@@ -9,6 +9,6 @@
 | Hosting | Vercel (supermom-s7-r3-tch.vercel.app) |
 | Performance | `React.lazy` + `Suspense` code-splitting |
 | Calendar | Google Calendar API (OAuth) |
-| Maps/Geo | Google Maps API (routing + geofence) |
+| Maps/Geo | Google Maps API (routing) |
 | State | React Context (no Zustand) |
 | AI / LLM | Gemini API (`@google/genai`, model `gemini-3.6-flash`, thinking disabled via `thinkingConfig: { thinkingBudget: 0 }`) — switched from Anthropic 2026-09-22. `GEMINI_API_KEY` env var (must be a Cloud Console-issued, service-account-bound Auth key — see `docs/changelog/open-items-done-2026-10.md` for why), `api/_lib/gemini.js` is the shared client/helper. Used by `api/ai/[action].js` (enrich-client, estimate-duration, summarize-carried-note, client-brief, day-brief, test-persona) and `api/ai/chat.js`. `@anthropic-ai/sdk` removed from `package.json`. |

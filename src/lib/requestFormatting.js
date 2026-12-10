@@ -100,7 +100,7 @@ export const REQUEST_STATUS_BADGES = {
  * Admin-facing status pills for request headers in Admin.jsx.
  * New (pink fill), Triaged (amber), Planned (blue/neutral), ✓ Done (green), Declined (gray).
  */
-export const ADMIN_STATUS_PILLS = {
+const ADMIN_STATUS_PILLS = {
   new:      { label: 'New',      bg: 'rgba(252,70,147,0.2)',  fg: '#FDA4AF', border: 'rgba(252,70,147,0.4)' },
   triaged:  { label: 'Triaged',  bg: 'rgba(245,158,11,0.2)',  fg: '#FCD34D', border: 'rgba(245,158,11,0.4)' },
   planned:  { label: 'Planned',  bg: 'rgba(59,130,246,0.2)',  fg: '#93C5FD', border: 'rgba(59,130,246,0.4)' },

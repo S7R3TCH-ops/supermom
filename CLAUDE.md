@@ -152,6 +152,7 @@ PWA manifest lives in `vite.config.js` (VitePWA plugin); icons have `#FC4693` pi
 **v0.13.130** (**NOT pushed**, branch `claude/cleanup-2026-12-10`; no migration). Full: `docs/changelog/v0.13.130.md`.
 - **A new date on a recurring visit moves only that visit**, even with "This and future" / "All in series" (Joel, 2026-12-09). In a series save the edited visit is written last, so a failed save can be repeated.
 - Removed everything proven unused: Home clock-in timer and location tracking, unrendered components, unused AI actions and geocoding, helper payout code, one-off scripts, old docs and images.
+- Keep `public/branding/logo-final-tansparent.png` and `logo-final.pdf`: not used in the app, but made for use outside it, so a page elsewhere may load them.
 - The ✦ chat button opens through `AiChatSheetContext` in `LogoBar.jsx`: it IS used, don't remove it.
 
 ### Previous: 0.13.129 - Dec 9, 2026 (recurring-job save fix, Wingmom jobs)

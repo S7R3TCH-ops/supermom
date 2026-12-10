@@ -2,7 +2,6 @@ import { useRef } from 'react';
 import { useAppTheme } from '../../context/AppThemeContext';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { useJobDetailSheet } from '../../context/JobDetailSheetContext';
-import AmtCell from '../ui/AmtCell';
 import GrabBar from '../ui/GrabBar';
 import { computeJobFinancials } from '../../lib/financialMath';
 import { fmtMoney } from '../../lib/money';

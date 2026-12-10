@@ -2,7 +2,7 @@ import { useMemo, useEffect, useState, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import pkg from '../../package.json';
 import { useAppTheme } from '../context/AppThemeContext';
-import { Title, Subheading, Text, Caption, SectionLabel } from '../components/ui/typography';
+import { SectionLabel } from '../components/ui/typography';
 import { useJobs, useBusiness, useAiEnabled, useAiBriefs } from '../data/useData';
 import { useAuth } from '../context/AuthContext';
 import { useJobDetailSheet } from '../context/JobDetailSheetContext';

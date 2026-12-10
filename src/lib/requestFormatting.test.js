@@ -5,8 +5,6 @@ import {
   getFinishedCutoffDate,
   sortNeedsAttentionRequests,
   getAdminStatusPill,
-  ADMIN_STATUS_PILLS,
-  FINISHED_AUTO_HIDE_MS,
 } from './requestFormatting';
 
 describe('deriveTitle', () => {

@@ -7,7 +7,7 @@ vi.mock('../lib/supabase', () => {
   const from = table => {
     const q = { op: 'select', filters: [], patch: null, single: false };
     const exec = () => {
-      let rows = (db[table] || []).filter(r => q.filters.every(([c, v]) => r[c] === v));
+      let rows = (db[table] || []).filter(r => q.filters.every(([c, v]) => (r[c] ?? null) === (v ?? null)));
       if (q.op === 'update') rows.forEach(r => Object.assign(r, q.patch));
       const data = q.single ? (rows[0] ?? null) : rows;
       return Promise.resolve({ data, error: null });
@@ -16,6 +16,7 @@ vi.mock('../lib/supabase', () => {
       select: () => b,
       update: patch => { q.op = 'update'; q.patch = patch; return b; },
       eq: (c, v) => { q.filters.push([c, v]); return b; },
+      is: (c, v) => { q.filters.push([c, v]); return b; },
       single: () => { q.single = true; return exec(); },
       then: (res, rej) => exec().then(res, rej),
     };

@@ -163,3 +163,69 @@ describe('worker changes are saved before the calendar sync runs (Part 2 orderin
     expect(syncedIds()).toHaveLength(12);
   });
 });
+
+describe('updateJob series: only what changed reaches the other visits', () => {
+  const biz = { id: 'biz-1', hst_rate: 13, tax_enabled: false, hourly_rate: 60 };
+  const money = { pricing_type: 'Flat', flat_rate: 100, estimated_hours: 2, additional_costs_json: [], tax_enabled: false, subtotal: 100, hst_amount: 0, total_amount: 100, payment_status: '' };
+  const W = ['w1', 'w2'].map(id => ({ id, business_id: 'biz-1', name: id, person_type: 'worker' }));
+  const jw = (job_id, worker_id, extra = {}) => ({ id: `jw-${job_id}`, business_id: 'biz-1', job_id, worker_id, pay: 40, paid: false, paid_at: null, payout_id: null, ...extra });
+  const job = id => fake.db.jobs.find(j => j.id === id);
+  const helper = id => fake.db.job_workers.find(r => r.job_id === id);
+
+  it('a time change leaves every visit\'s rate, costs, note and helper alone', async () => {
+    fake = createFakeSupabase({
+      jobs: [visit(1, money), visit(2, { ...money, flat_rate: 150, total_amount: 175, additional_costs_json: [{ amount: 25, description: 'Dump fee' }], job_notes: 'Bring ladder' })],
+      workers: W, job_workers: [jw('j1', 'w1'), jw('j2', 'w2', { paid: true, paid_at: 'x' })], businesses: [biz], job_templates: [{ id: TPL, business_id: 'biz-1', flat_rate: 100 }],
+    });
+    await updateJob('j1', { scheduled_time: '11:00' }, 'all');
+    expect(job('j2')).toMatchObject({ scheduled_time: '11:00:00', flat_rate: 150, total_amount: 175, job_notes: 'Bring ladder' });
+    expect(job('j2').additional_costs_json).toHaveLength(1);
+    expect(helper('j2')).toMatchObject({ worker_id: 'w2', paid: true, paid_at: 'x' });
+    expect(fake.db.job_templates[0]).toMatchObject({ flat_rate: 100, preferred_time: '11:00:00' });
+  });
+
+  it('a rate change recalculates each visit with its own extra cost, and its payment status', async () => {
+    fake = createFakeSupabase({
+      jobs: [visit(1, money), visit(2, { ...money, additional_costs_json: [{ amount: 25, description: 'Dump fee' }], total_amount: 125, payment_status: 'Paid' })],
+      payments: [{ id: 'p1', job_id: 'j2', business_id: 'biz-1', amount: 125, is_void: false }], businesses: [biz], job_templates: [{ id: TPL, business_id: 'biz-1', flat_rate: 100 }],
+    });
+    await updateJob('j1', {}, 'all', { money: { pricing_type: 'Flat', rate: 120 }, business: biz });
+    expect(job('j1')).toMatchObject({ flat_rate: 120, total_amount: 120 });
+    expect(job('j2')).toMatchObject({ flat_rate: 120, total_amount: 145, additional_cost: 25, payment_status: 'Partial' });
+    expect(fake.db.job_templates[0].flat_rate).toBe(120);
+  });
+
+  it('the paid tick stays on the edited visit', async () => {
+    fake = createFakeSupabase({ jobs: [visit(1), visit(2)], workers: W, job_workers: [jw('j1', 'w1'), jw('j2', 'w1')] });
+    await updateJob('j1', { worker_paid: true }, 'all');
+    expect(helper('j1')).toMatchObject({ worker_id: 'w1', pay: 40, paid: true });
+    expect(helper('j2')).toMatchObject({ worker_id: 'w1', pay: 40, paid: false });
+  });
+
+  it('a pay change reaches only unpaid visits of the same helper', async () => {
+    fake = createFakeSupabase({ jobs: [1, 2, 3, 4].map(n => visit(n)), workers: W, job_workers: [jw('j1', 'w1'), jw('j2', 'w1'), jw('j3', 'w2'), jw('j4', 'w1', { paid: true, paid_at: 'x' })] });
+    await updateJob('j1', { worker_pay: 55 }, 'all');
+    expect(['j1', 'j2', 'j3', 'j4'].map(id => helper(id).pay)).toEqual([55, 55, 40, 40]);
+  });
+
+  it('a new helper goes on every visit except one whose helper was already paid', async () => {
+    fake = createFakeSupabase({ jobs: [1, 2, 3].map(n => visit(n)), workers: W, job_workers: [jw('j1', 'w1'), jw('j3', 'w1', { paid: true, paid_at: 'x' })] });
+    await updateJob('j1', { worker_id: 'w2', worker_pay: 50 }, 'all');
+    expect(['j1', 'j2', 'j3'].map(id => helper(id).worker_id)).toEqual(['w2', 'w2', 'w1']);
+    expect(helper('j2')).toMatchObject({ pay: 50, paid: false });
+  });
+
+  it('a changed note is reopened only where the old one was marked done', async () => {
+    fake = createFakeSupabase({ jobs: [visit(1, { job_notes: 'a' }), visit(2, { job_notes: 'a', notes_resolved_at: 'x' }), visit(3, { job_notes: 'b', notes_resolved_at: 'x' })] });
+    await updateJob('j1', { job_notes: 'b' }, 'all');
+    expect(job('j2').notes_resolved_at).toBeNull();
+    expect(job('j3').notes_resolved_at).toBe('x');
+  });
+
+  it('never edits or re-syncs a deleted visit', async () => {
+    fake = createFakeSupabase({ jobs: [visit(1), visit(2, { deleted_at: '2026-12-01' })] });
+    await updateJob('j1', { service_name: 'Deep Clean' }, 'all');
+    expect(job('j2').service_name).toBe('Clean');
+    expect(syncedIds()).toEqual(['j1']);
+  });
+});

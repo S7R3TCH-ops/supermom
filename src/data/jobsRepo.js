@@ -8,6 +8,7 @@ import { getCurrentBusinessId } from './currentBusiness';
 import { generateInvoiceForJob, unlinkJobFromInvoice, recalcInvoiceTotal } from './invoicesRepo';
 import { computeJobFinancials } from '../lib/financialMath';
 import { MONEY_FIELDS } from '../lib/jobDraftPolicy';
+import { seriesMoneyPatch } from '../lib/seriesEdit';
 import { composeTorontoISO as _composeTorontoISO } from '../lib/dateUtils';
 import { billingClientId, isBilledElsewhere, billedToFilter, servedOrBilledFilter, normalizeBillTo, billToChangeBlocker } from '../lib/billTo';
 import { monthLabel } from '../lib/periodInvoice';
@@ -310,7 +311,11 @@ async function createRecurringSeries(payload, businessId, assignWorkerId, assign
   return results[0];
 }
 
-export async function updateJob(id, patch, seriesAction = 'this') {
+/**
+ * seriesAction 'future' / 'all': `patch` must hold ONLY what the user changed (buildSeriesChanges),
+ * because it is written to every upcoming visit. Money goes in series.money and is applied per visit.
+ */
+export async function updateJob(id, patch, seriesAction = 'this', series = {}) {
   const businessId = await getCurrentBusinessId();
   // Worker assignment (worker_id/worker_pay/worker_paid) lives in job_workers,
   // not on the jobs row — pulled out of the patch and handled separately below.
@@ -371,7 +376,7 @@ export async function updateJob(id, patch, seriesAction = 'this') {
     .eq('business_id', businessId)
     .single();
   if (fErr) throw fErr;
-  if (!job.template_id) return updateJob(id, patch, 'this');
+  if (!job.template_id) throw new Error('This job is not part of a series. Reopen it and try again.');
 
   // Protect series updates from flattening dates
   const seriesPatchBase = { ...cleanPatch };
@@ -396,7 +401,8 @@ export async function updateJob(id, patch, seriesAction = 'this') {
     .select()
     .eq('template_id', job.template_id)
     .eq('business_id', businessId)
-    .eq('job_status', 'Scheduled'); // Only touch upcoming jobs
+    .eq('job_status', 'Scheduled') // Only touch upcoming jobs
+    .is('deleted_at', null); // a deleted visit must not be edited or re-synced to Google
 
   if (seriesAction === 'future') {
     query = query.gte('scheduled_date', job.scheduled_date);
@@ -405,8 +411,14 @@ export async function updateJob(id, patch, seriesAction = 'this') {
   const { data: targetJobs, error: targetErr } = await query;
   if (targetErr) throw targetErr;
 
+  const { money = null, business = null } = series;
   const data = await Promise.all(targetJobs.map(async (tj) => {
-    const jobPatch = { ...seriesPatchBase };
+    const jobPatch = { ...seriesPatchBase, ...(money ? seriesMoneyPatch(tj, money, business) : {}) };
+    // An edited note is a new note: reopen it on visits where the old one was marked Done.
+    if ('job_notes' in seriesPatchBase && tj.notes_resolved_at
+      && (seriesPatchBase.job_notes || '') !== (tj.job_notes || '')) {
+      jobPatch.notes_resolved_at = null;
+    }
     if (aiContextPatch) {
       jobPatch.ai_context = { ...(tj.ai_context || {}), ...aiContextPatch };
     }
@@ -426,32 +438,52 @@ export async function updateJob(id, patch, seriesAction = 'this') {
       .select()
       .single();
     if (upErr) throw upErr;
+    // Same backstop as a single save: new totals can change Paid / Partial.
+    if (money) updated.payment_status = await rederivePaymentStatus(tj.id);
     return updated;
   }));
 
   assertWrote(data, 'updateJob:series');
 
-  if (hasWorkerReassignment) {
-    await Promise.all(data.map(j => worker_id
-      ? setJobWorkers(j.id, businessId, [{ worker_id, pay: worker_pay ?? null, paid: worker_paid ?? false }])
-      : setJobWorkers(j.id, businessId, [])));
+  if (hasWorkerReassignment || worker_pay !== undefined || worker_paid !== undefined) {
+    const current = await fetchJobWorkersForJobs(data.map(j => j.id), businessId);
+    const editedWorkerId = current[id]?.[0]?.worker_id ?? null;
+    await Promise.all(data.map(j => {
+      const cur = current[j.id]?.[0] ?? null;
+      const isEdited = j.id === id;
+      // Other visits: never rewrite a helper who was already paid, and a pay-only change
+      // is for the same helper's visits.
+      if (!isEdited && cur?.paid) return null;
+      if (!isEdited && !hasWorkerReassignment && (worker_pay === undefined || cur?.worker_id !== editedWorkerId)) return null;
+      const nextId = hasWorkerReassignment ? worker_id : cur?.worker_id;
+      if (!nextId) return setJobWorkers(j.id, businessId, []);
+      const keptPaid = cur?.worker_id === nextId ? !!cur.paid : false;
+      return setJobWorkers(j.id, businessId, [{
+        worker_id: nextId,
+        pay: worker_pay !== undefined ? worker_pay : (cur?.pay ?? null),
+        paid: isEdited && worker_paid !== undefined ? worker_paid : keptPaid, // paid is per visit
+      }]);
+    }));
   }
 
-  // Update the template itself if 'all'
+  // 'all' also changes the template itself, again only the fields that changed.
   if (seriesAction === 'all') {
-    await supabase
-      .from('job_templates')
-      .update({
-        service_name: cleanPatch.service_name,
-        preferred_time: cleanPatch.scheduled_time,
-        pricing_type: cleanPatch.pricing_type,
-        estimated_hours: cleanPatch.estimated_hours,
-        flat_rate: cleanPatch.flat_rate,
-        notes: cleanPatch.job_notes,
-        ...('bill_to_client_id' in cleanPatch ? { bill_to_client_id: cleanPatch.bill_to_client_id } : {}),
-      })
-      .eq('id', job.template_id)
-      .eq('business_id', businessId);
+    const templatePatch = Object.fromEntries(Object.entries({
+      service_name: cleanPatch.service_name,
+      preferred_time: cleanPatch.scheduled_time,
+      pricing_type: money?.pricing_type,
+      estimated_hours: money?.hours,
+      flat_rate: money?.rate,
+      notes: cleanPatch.job_notes,
+    }).filter(([, v]) => v !== undefined));
+    if (Object.keys(templatePatch).length) {
+      const { error: tplErr } = await supabase
+        .from('job_templates')
+        .update(templatePatch)
+        .eq('id', job.template_id)
+        .eq('business_id', businessId);
+      if (tplErr) throw tplErr;
+    }
   }
 
   // Every affected visit, awaited: closing the app mid-way would leave the rest stale in Google.

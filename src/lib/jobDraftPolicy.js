@@ -195,3 +195,17 @@ export function buildFinancialPatch(draft, business = null) {
     total_amount: round2(fin.total),
   };
 }
+
+/**
+ * The one money input for a job: $/hr for Hourly, the fee for Flat (both live in flat_rate).
+ * Legacy hourly rows without flat_rate fall back to total ÷ hours, then the business default.
+ */
+export function draftRateForJob(job, business = null) {
+  if ((job.pricing_type || 'Flat') !== 'Hourly') {
+    return Number(job.flat_rate ?? job.subtotal ?? job.total_amount ?? 0);
+  }
+  if (Number(job.flat_rate)) return Number(job.flat_rate);
+  const hours = Number(job.estimated_hours || 0);
+  const legacyTotal = Number(job.subtotal ?? job.total_amount ?? 0);
+  return hours > 0 ? Math.round(legacyTotal / hours) : Number(business?.hourly_rate || 60);
+}

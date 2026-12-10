@@ -19,7 +19,8 @@ import { phoneDigits, formatPhone } from '../../lib/phone';
 import { normalizeLocationPhone } from '../../lib/serviceLocationPhone';
 import BillToPicker from '../ui/BillToPicker';
 import { fetchCompanyClients } from '../../data/clientsRepo';
-import { deriveJobStage, getPolicyMessage, validateJobDraft, buildFinancialPatch, isHoursLocked, resolveBillableHours } from '../../lib/jobDraftPolicy';
+import { deriveJobStage, getPolicyMessage, validateJobDraft, buildFinancialPatch, draftRateForJob, isHoursLocked, resolveBillableHours } from '../../lib/jobDraftPolicy';
+import { buildSeriesChanges } from '../../lib/seriesEdit';
 import { useAuth } from '../../context/AuthContext';
 import { notifyDataChanged, useBusiness, useServices, useWorkers } from '../../data/useData';
 import { useToast } from '../../context/ToastContext';
@@ -98,6 +99,7 @@ export default function JobDetailSheet({ jobId, onClose }) {
   const { services } = useServices();
   const { workers } = useWorkers();
   const sheetRef = useRef(null);
+  const openedFormRef = useRef(null);
   useFocusTrap(sheetRef, true, onClose);
   useBackClose(true, onClose);
   const [job, setJob] = useState(null);
@@ -333,13 +335,23 @@ export default function JobDetailSheet({ jobId, onClose }) {
   }
 
   function initiateSave() {
-    if (job.template_id) { setPendingAction('save'); setShowSeriesPicker(true); }
+    // Only an upcoming visit can be saved for the series: a series save never touches
+    // Completed visits, so a correction to one must always be saved on that visit itself.
+    if (job.template_id && job.job_status === 'Scheduled') { setPendingAction('save'); setShowSeriesPicker(true); }
     else saveEdit('this');
   }
 
   async function saveEdit(action = 'this') {
     setBusy(true); setMutErr(null);
     try {
+      if (action !== 'this') {
+        const { patch, money } = buildSeriesChanges(openedFormRef.current, form);
+        await updateJob(job.id, patch, action, { money, business });
+        if (invoiceId) await recalcInvoiceTotal(invoiceId);
+        setShowSeriesPicker(false);
+        showToast('Job updated');
+        return;
+      }
       // Money columns (flat_rate/subtotal/hst_amount/total_amount…) come only from
       // buildFinancialPatch — see jobDraftPolicy.js single-writer rule. Hours are
       // locked to the original actual_duration only once the job is Paid in full
@@ -352,10 +364,7 @@ export default function JobDetailSheet({ jobId, onClose }) {
       const billableHours = resolveBillableHours(stage, job, form.estimated_hours);
       // Edit-reset rule (design doc §3.1): an edited to-do is a new to-do — if
       // the note text actually changed and it was previously marked Done,
-      // reopen it. On a 'future'/'all' series save this patch applies to every
-      // matched Scheduled occurrence (same as job_notes itself already does),
-      // so a series-wide note edit reopens all of them, not just this one —
-      // intentional, not a bug (design doc §9 correction #5).
+      // reopen it. (A series save does the same per visit, in updateJob.)
       const noteTextChanged = (form.job_notes || '') !== (job.job_notes || '');
       
       const nextAiContext = {
@@ -383,7 +392,6 @@ export default function JobDetailSheet({ jobId, onClose }) {
         service_name:    form.service_name,
         service_id:      form.service_id,
         job_notes:       form.job_notes || null,
-        // Only when it really changed: a price edit for All/Future must not overwrite siblings' own locations.
         ...serviceLocationPatch(newSvc, normalizeLocationPhone(job.service_location)),
         ...(noteTextChanged && job.notes_resolved_at ? { notes_resolved_at: null } : {}),
         worker_id:       form.worker_id || null,
@@ -399,7 +407,7 @@ export default function JobDetailSheet({ jobId, onClose }) {
           taxEnabled: form.tax_enabled,
         }, business),
         ai_context: nextAiContext,
-      }, action);
+      }, 'this');
       if (invoiceId) await recalcInvoiceTotal(invoiceId);
       setShowSeriesPicker(false);
       showToast('Job updated');
@@ -425,22 +433,13 @@ export default function JobDetailSheet({ jobId, onClose }) {
   }
 
   function openEditMode() {
-    // rate = the one money input: $/hr for Hourly, fee for Flat (both live in
-    // flat_rate — CLAUDE.md convention). Legacy hourly rows without flat_rate
-    // fall back to total ÷ hours, then the business default.
-    const pricingType = job.pricing_type || 'Flat';
-    const estimatedHrs = Number(job.estimated_hours || 0);
-    const legacyTotal = Number(job.subtotal ?? job.total_amount ?? 0);
-    const rate = pricingType === 'Hourly'
-      ? (Number(job.flat_rate)
-          || (estimatedHrs > 0 ? Math.round(legacyTotal / estimatedHrs) : Number(business?.hourly_rate || 60)))
-      : Number(job.flat_rate ?? job.subtotal ?? job.total_amount ?? 0);
-    setForm({
+    const rate = draftRateForJob(job, business);
+    const opened = {
       scheduled_date:  job.scheduled_date  || '',
       scheduled_time:  (job.scheduled_time || '').slice(0, 5),
       service_name:    job.service_name    || '',
       service_id:      job.service_id      || null,
-      pricing_type:    pricingType,
+      pricing_type:    job.pricing_type || 'Flat',
       estimated_hours: job.estimated_hours ? String(Math.round(Number(job.estimated_hours) * 100) / 100) : '',
       rate:            String(rate || ''),
       payment_method:  job.ai_context?.payment_method || 'Cash',
@@ -452,7 +451,9 @@ export default function JobDetailSheet({ jobId, onClose }) {
       worker_pay:      job.worker_pay != null ? String(job.worker_pay) : '',
       worker_paid:     job.worker_paid ?? false,
       tax_enabled:     job.tax_enabled ?? (business?.tax_enabled ?? false),
-    });
+    };
+    openedFormRef.current = opened; // what a series save compares against
+    setForm(opened);
     setEditMode(true);
   }
 

@@ -149,7 +149,7 @@ PWA manifest lives in `vite.config.js` (VitePWA plugin); icons have `#FC4693` pi
 
 ## Current version: 0.13.130 - Dec 10, 2026 (recurring date change, code cleanup)
 
-**v0.13.130** (**NOT pushed**, branch `claude/cleanup-2026-12-10`; no migration). Full: `docs/changelog/v0.13.130.md`.
+**v0.13.130** (**LIVE on origin/main `c43f66b` since 2026-12-09; no migration; not phone-checked**). Full: `docs/changelog/v0.13.130.md`.
 - **A new date on a recurring visit moves only that visit**, even with "This and future" / "All in series" (Joel, 2026-12-09). In a series save the new date is the very last write ("future" counts from the stored date), so a failed save can be repeated.
 - Removed everything proven unused: Home clock-in timer and location tracking, unrendered components, unused AI actions and geocoding, helper payout code, one-off scripts, old docs and images.
 - Keep `public/branding/logo-final-tansparent.png` and `logo-final.pdf`: not used in the app, but made for use outside it, so a page elsewhere may load them.

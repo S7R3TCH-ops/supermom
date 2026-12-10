@@ -215,6 +215,21 @@ describe('updateJob series: only what changed reaches the other visits', () => {
     expect(helper('j2')).toMatchObject({ pay: 50, paid: false });
   });
 
+  it('a visit that keeps its paid helper keeps its going-too tick', async () => {
+    fake = createFakeSupabase({ jobs: [visit(1), visit(2), visit(3, { owner_attending: true })], workers: W, job_workers: [jw('j1', 'w1'), jw('j3', 'w1', { paid: true, paid_at: 'x' })] });
+    await updateJob('j1', { worker_id: null, worker_pay: null, owner_attending: null }, 'all');
+    expect(job('j2').owner_attending).toBeNull();
+    expect(job('j3').owner_attending).toBe(true);
+    expect(helper('j1')).toBeUndefined();
+    expect(helper('j3').worker_id).toBe('w1');
+  });
+
+  it('a single save that does not mention the tick leaves it alone', async () => {
+    fake = createFakeSupabase({ jobs: [visit(1, { owner_attending: true })], workers: W, job_workers: [jw('j1', 'w1')] });
+    await updateJob('j1', { worker_id: 'w1', worker_pay: 45, worker_paid: false }, 'this');
+    expect(job('j1').owner_attending).toBe(true);
+  });
+
   it('a changed note is reopened only where the old one was marked done', async () => {
     fake = createFakeSupabase({ jobs: [visit(1, { job_notes: 'a' }), visit(2, { job_notes: 'a', notes_resolved_at: 'x' }), visit(3, { job_notes: 'b', notes_resolved_at: 'x' })] });
     await updateJob('j1', { job_notes: 'b' }, 'all');

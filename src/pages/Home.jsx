@@ -376,8 +376,9 @@ export default function Home() {
       const scheduledJobs = ownerTodayJobs.filter(j => j.status === 'Scheduled');
       // Chain changed since a leg was computed (earlier job completed/cancelled,
       // home address edited, or a job flipped to owner_attending) — recompute.
-      routesFetchedRef.current = ownerRouteSig;
+      // At most one (paid) update per set of jobs.
       if (routeNeedsUpdate(scheduledJobs, homeAddress || DEFAULT_HOME_ADDRESS)) {
+        routesFetchedRef.current = ownerRouteSig;
         updateDailyRoutes(scheduledJobs, homeAddress);
       }
     }

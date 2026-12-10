@@ -9,7 +9,6 @@ const mk = (id, startIso, endIso, extra = {}) => ({
   status: 'Scheduled',
   isCancelled: false,
   workers: [],
-  worker_id: null,
   owner_attending: null,
   raw: { ai_context: {} },
   ...extra,
@@ -20,12 +19,10 @@ describe('findSameDayConflicts — per-person calendar conflicts', () => {
     const ownerJob = mk('o1', '2026-12-10T10:00:00-05:00', '2026-12-10T11:00:00-05:00');
     const helperA = mk('h1', '2026-12-10T10:00:00-05:00', '2026-12-10T11:00:00-05:00', {
       workers: [{ worker_id: 'w1', name: 'Helper A' }],
-      worker_id: 'w1',
       owner_attending: false,
     });
     const helperB = mk('h2', '2026-12-10T10:00:00-05:00', '2026-12-10T11:00:00-05:00', {
       workers: [{ worker_id: 'w2', name: 'Helper B' }],
-      worker_id: 'w2',
       owner_attending: false,
     });
 

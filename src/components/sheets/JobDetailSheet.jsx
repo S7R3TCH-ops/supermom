@@ -398,7 +398,9 @@ export default function JobDetailSheet({ jobId, onClose }) {
         worker_id:       form.worker_id || null,
         worker_pay:      form.worker_id && form.worker_pay !== '' ? Number(form.worker_pay) : null,
         worker_paid:     form.worker_paid ?? false,
-        ...((form.worker_id || null) !== (job.worker_id || null) || Boolean(form.owner_attending) !== (job.owner_attending === true)
+        // Only on a real change: a job from before the tick existed (NULL) must not turn into an
+        // explicit "not going", which would take its km out of Finance.
+        ...((form.worker_id || null) !== (job.worker_id || null) || form.owner_attending !== (job.owner_attending === true)
           ? { owner_attending: ownerAttendingValueForSave(Boolean(form.worker_id), form.owner_attending) }
           : {}),
         actual_duration: (isCompleted && !hoursLocked) ? billableHours : undefined,
@@ -1297,7 +1299,7 @@ function EditMode({ job, stage, form, setForm, services, workers, business, T, m
           }}>
             <input
               type="checkbox"
-              checked={Boolean(form.owner_attending)}
+              checked={form.owner_attending}
               onChange={e => set('owner_attending', e.target.checked)}
               style={{ width: 18, height: 18, accentColor: T.pink, flexShrink: 0 }}
             />

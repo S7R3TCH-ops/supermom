@@ -12,6 +12,7 @@ import { getJobDetail, editJob } from '../_lib/statlerJobs.js';
 import { normalizePhone } from '../_lib/phone.js';
 import { isBilledElsewhere, billedToFilter } from '../../src/lib/billTo.js';
 import { ownerAttends } from '../../src/lib/jobOwner.js';
+import { loadWorkersByJob } from '../_lib/jobWorkers.js';
 import { getWorkerLabel } from '../../src/lib/labels.js';
 
 // Actions that must work even when the AI kill-switch (app_settings.ai_enabled)
@@ -607,40 +608,7 @@ async function dayBrief(req, res, supabase, gemini, auth, aiEnabled) {
   const allJobs = [...(todayJobsRaw || []), ...(tomorrowJobsRaw || [])];
   const clientIds = [...new Set(allJobs.map(j => j.client_id).filter(Boolean))];
 
-  // Assigned workers — two plain queries (job_workers then workers), scoped to
-  // business_id, no PostgREST embeds. Non-fatal on lookup error.
-  const workersByJob = {};
-  const allJobIds = allJobs.map(j => j.id).filter(Boolean);
-  if (allJobIds.length > 0) {
-    try {
-      const { data: assigns, error: aErr } = await supabase
-        .from('job_workers')
-        .select('job_id, worker_id')
-        .eq('business_id', businessId)
-        .in('job_id', allJobIds);
-      if (aErr) throw new Error(aErr.message);
-      const wIds = [...new Set((assigns || []).map(a => a.worker_id).filter(Boolean))];
-      if (wIds.length > 0) {
-        const { data: ws, error: wErr } = await supabase
-          .from('workers')
-          .select('id, name, person_type')
-          .eq('business_id', businessId)
-          .in('id', wIds);
-        if (wErr) throw new Error(wErr.message);
-        const byId = new Map((ws || []).map(w => [w.id, w]));
-        for (const a of assigns || []) {
-          const w = byId.get(a.worker_id);
-          (workersByJob[a.job_id] ??= []).push({
-            worker_id: a.worker_id,
-            name: w ? String(w.name || '').trim() : '',
-            person_type: w?.person_type ?? null,
-          });
-        }
-      }
-    } catch (err) {
-      console.warn('[day-brief] worker lookup failed (non-fatal):', err);
-    }
-  }
+  const workersByJob = await loadWorkersByJob(supabase, businessId, allJobs.map(j => j.id));
 
   // Batched unpaid-balance lookup — same shape as
   // api/reminders/[action].js:200-234 (one query per business, not per job).

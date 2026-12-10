@@ -6,7 +6,7 @@ const opened = {
   scheduled_date: '2026-12-01', scheduled_time: '09:00', service_name: 'Clean', service_id: 's1',
   pricing_type: 'Hourly', estimated_hours: '2', rate: '60', payment_method: 'Cash', recurrence: 'Weekly',
   job_notes: 'Side door', service_location: null, additional_costs_json: [{ amount: 10, description: 'Bags' }],
-  worker_id: 'w1', worker_pay: '40', worker_paid: false, tax_enabled: false,
+  worker_id: 'w1', worker_pay: '40', worker_paid: false, owner_attending: false, tax_enabled: false,
 };
 const edit = (extra) => buildSeriesChanges(opened, { ...opened, ...extra });
 
@@ -28,10 +28,11 @@ describe('buildSeriesChanges', () => {
     expect(edit({ additional_costs_json: [] }).money).toEqual({ additionalCosts: [] });
   });
   it('tells a new helper, a pay change, a paid tick and a removal apart', () => {
-    expect(edit({ worker_id: 'w2', worker_pay: '50' }).patch).toEqual({ worker_id: 'w2', worker_pay: 50 });
+    expect(edit({ worker_id: 'w2', worker_pay: '50' }).patch).toEqual({ worker_id: 'w2', worker_pay: 50, owner_attending: false });
     expect(edit({ worker_pay: '45' }).patch).toEqual({ worker_pay: 45 });
     expect(edit({ worker_paid: true }).patch).toEqual({ worker_paid: true });
-    expect(edit({ worker_id: null, worker_pay: '' }).patch).toEqual({ worker_id: null, worker_pay: null });
+    expect(edit({ worker_id: null, worker_pay: '' }).patch).toEqual({ worker_id: null, worker_pay: null, owner_attending: null });
+    expect(edit({ owner_attending: true }).patch).toEqual({ owner_attending: true });
   });
   it('sends only the changed ai_context keys', () => {
     expect(edit({ payment_method: 'e-Transfer' }).patch).toEqual({ ai_context: { payment_method: 'e-Transfer' } });

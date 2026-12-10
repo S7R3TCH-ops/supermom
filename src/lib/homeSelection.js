@@ -10,11 +10,10 @@ import { ownerAttends } from './jobOwner';
 //   activeJob and next), including helper-only jobs so a helper-only day shows
 //   them plainly instead of an empty day or "All done".
 export function selectHomeDay(todayJobs, now) {
-  const list = Array.isArray(todayJobs) ? todayJobs : [];
-  const ownerTodayJobs = list.filter(ownerAttends);
+  const ownerTodayJobs = todayJobs.filter(ownerAttends);
 
-  const allDone = list.length > 0 && !list.some(j => j.status === 'Scheduled' || j.payment_status !== 'Paid');
-  const activeJob = list.find(j => j.status === 'Scheduled' && j.ai_context?.clock_in_time != null) ?? null;
+  const allDone = todayJobs.length > 0 && !todayJobs.some(j => j.status === 'Scheduled' || j.payment_status !== 'Paid');
+  const activeJob = todayJobs.find(j => j.status === 'Scheduled' && j.ai_context?.clock_in_time != null) ?? null;
 
   const firstOwnerScheduled = ownerTodayJobs.find(j =>
     j.status === 'Scheduled' && j.payment_status !== 'Paid' && j.end > now
@@ -24,14 +23,12 @@ export function selectHomeDay(todayJobs, now) {
     ? (ownerTodayJobs.find(j => j.status === 'Scheduled' && j.payment_status !== 'Paid' && j.id !== activeJob.id && j.end > now) ?? null)
     : firstOwnerScheduled;
 
-  const comingUpToday = list.filter(j =>
+  const comingUpToday = todayJobs.filter(j =>
     j.id !== activeJob?.id &&
     j.id !== next?.id &&
     j.end > now &&
     j.status === 'Scheduled'
   );
-
-  const hasOnlyHelperJobsToday = !activeJob && !next && comingUpToday.length > 0;
 
   return {
     ownerTodayJobs,
@@ -39,6 +36,5 @@ export function selectHomeDay(todayJobs, now) {
     next,
     comingUpToday,
     allDone,
-    hasOnlyHelperJobsToday,
   };
 }

@@ -5,7 +5,6 @@ const mkCompleted = (id, { workers = [], owner_attending = null, toKm = 10, home
   id,
   client_name: `Client ${id}`,
   workers,
-  worker_id: workers[0]?.worker_id ?? null,
   owner_attending,
   raw: {
     scheduled_date: '2026-12-01',

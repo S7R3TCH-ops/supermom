@@ -18,6 +18,7 @@ import webpush from 'web-push';
 import { requireUser } from '../_lib/authGuard.js';
 import { isBilledElsewhere } from '../../src/lib/billTo.js';
 import { ownerAttends } from '../../src/lib/jobOwner.js';
+import { loadWorkersByJob } from '../_lib/jobWorkers.js';
 import { serviceLocationAddress } from '../../src/lib/serviceLocation.js';
 import { logServerError } from '../_lib/errorLog.js';
 import { torontoDateStr, torontoToUtc } from '../_lib/torontoTime.js';
@@ -147,43 +148,6 @@ async function dispatchPush(sb, { businessId, jobId, kind, title, body, url, pus
 }
 
 // ── sweep ────────────────────────────────────────────────────────────────
-
-// Two plain queries (job_workers then workers), both scoped to business_id,
-// no PostgREST embeds. Fail-open on error: returns {} so leave alerts still
-// behave as today instead of silently dropping on a transient lookup failure.
-async function loadWorkersByJob(sb, businessId, jobIds) {
-  if (!jobIds.length) return {};
-  try {
-    const { data: assigns, error: aErr } = await sb
-      .from('job_workers')
-      .select('job_id, worker_id')
-      .eq('business_id', businessId)
-      .in('job_id', jobIds);
-    if (aErr) throw new Error(aErr.message);
-    const workerIds = [...new Set((assigns ?? []).map(a => a.worker_id).filter(Boolean))];
-    if (!workerIds.length) return {};
-    const { data: ws, error: wErr } = await sb
-      .from('workers')
-      .select('id, name, person_type')
-      .eq('business_id', businessId)
-      .in('id', workerIds);
-    if (wErr) throw new Error(wErr.message);
-    const byId = new Map((ws ?? []).map(w => [w.id, w]));
-    const byJob = {};
-    for (const a of assigns ?? []) {
-      const w = byId.get(a.worker_id);
-      (byJob[a.job_id] ??= []).push({
-        worker_id: a.worker_id,
-        name: w ? String(w.name ?? '').trim() : '',
-        person_type: w?.person_type ?? null,
-      });
-    }
-    return byJob;
-  } catch (err) {
-    console.error(`[reminders] worker lookup failed for business ${businessId} (fail-open):`, err);
-    return {};
-  }
-}
 
 export async function runPushSweep(sb) {
   // Fail closed BEFORE touching any business — if this ran per-candidate

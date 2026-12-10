@@ -90,11 +90,6 @@ export interface UpcomingJobItem {
   payment_status: string;
   owner_attending: boolean | null;
   workers: JobWorkerRow[];
-  worker_id: string | null;
-  worker_name: string | null;
-  worker_pay: number | null;
-  worker_paid: boolean;
-  assignee_type: string | null;
   billedTo: string | null;
   serviceFor: string | null;
 }
@@ -109,11 +104,6 @@ export interface HistoryJobItem {
   job_status: string;
   owner_attending: boolean | null;
   workers: JobWorkerRow[];
-  worker_id: string | null;
-  worker_name: string | null;
-  worker_pay: number | null;
-  worker_paid: boolean;
-  assignee_type: string | null;
   /** Company this visit is billed to (shown on the service client's profile). */
   billedTo: string | null;
   /** Service client name (shown on the company's profile for jobs it pays for). */
@@ -252,11 +242,6 @@ function toUpcomingItem(j: JobInput & Record<string, unknown>): Omit<UpcomingJob
     payment_status: (j?.payment_status as string) || '',
     owner_attending: (j?.owner_attending as boolean | null | undefined) ?? null,
     workers,
-    worker_id: (j?.worker_id as string) ?? null,
-    worker_name: (j?.worker_name as string) ?? null,
-    worker_pay: (j?.worker_pay as number) ?? null,
-    worker_paid: !!j?.worker_paid,
-    assignee_type: (j?.assignee_type as string) ?? null,
   };
 }
 
@@ -391,9 +376,6 @@ export function toDisplayClient(
       job_status: (j?.job_status as string) || 'Completed',
       owner_attending: (j?.owner_attending as boolean | null | undefined) ?? null,
       workers: Array.isArray(j?.workers) ? j.workers as JobWorkerRow[] : [],
-      worker_id: (j?.worker_id as string) ?? null,
-      worker_name: (j?.worker_name as string) ?? null,
-      assignee_type: (j?.assignee_type as string) ?? null,
       billedTo: billedToName(j),
       serviceFor: serviceForName(j),
     })),

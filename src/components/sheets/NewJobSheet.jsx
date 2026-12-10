@@ -204,8 +204,8 @@ export default function NewJobSheet({ prefillClientId, prefillData, onClose }) {
   const conflicts = useMemo(() => {
     if (!scheduledISO) return [];
     return findConflicts(jobRows, scheduledISO, duration, 60, {
-      worker_id: workerId || null,
-      owner_attending: ownerAttendingValueForSave(Boolean(workerId), ownerAttending),
+      workers: workerId ? [{ worker_id: workerId }] : [],
+      owner_attending: ownerAttending,
     });
   }, [jobRows, scheduledISO, duration, workerId, ownerAttending]);
 
@@ -1221,13 +1221,7 @@ function Step3Review({
               if (ownerClashes) {
                 return 'Your schedule clashes with another booking at this time. You may not have enough travel time between them.';
               }
-              if (workerNames.length > 0) {
-                return `${workerNames.join(', ')}'s schedule clashes with another booking at this time.`;
-              }
-              if (assignedWorker) {
-                return `${assignedWorker.name}'s schedule clashes with another booking at this time.`;
-              }
-              return 'Another mission overlaps or is too close to this time. You may not have enough travel time between them.';
+              return `${workerNames.join(', ') || assignedWorker?.name || 'The helper'}'s schedule clashes with another booking at this time.`;
             })()}
           </div>
 

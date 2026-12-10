@@ -1,54 +1,25 @@
 import { getWorkerLabel } from '../../lib/labels';
 import { hasAssignedWorker, ownerAttends } from '../../lib/jobOwner';
 
-// Shared subtle text line for assigned helpers/wingmoms on job cards & lists.
-// Format: "🌟 Wingmom: <name>[ + you] · Paid | Not paid yet | Pay not set"
-// Never shows dollar pay amounts; plain text (no pill badge) so it stays
-// visually distinct from the client's PAID/UNPAID status pill.
-export default function WorkerStatusLine({ job, business, T, onSolid = false, color, style }) {
+function payStatus(workers) {
+  if (workers.every(w => w.paid)) return 'Paid';
+  return workers.some(w => Number(w.pay) > 0) ? 'Not paid yet' : 'Pay not set';
+}
+
+// The one line naming a job's helper on cards and lists:
+// "🌟 Wingmom: <name> + you · Not paid yet". Never an amount, and plain text (no pill) so it
+// can't be mistaken for the client's PAID / UNPAID pill.
+export default function WorkerStatusLine({ job, business, T, color = T.inkSub, style }) {
   if (!hasAssignedWorker(job)) return null;
-
-  const workers = Array.isArray(job?.workers) && job.workers.length > 0
-    ? job.workers
-    : (Array.isArray(job?.raw?.workers) ? job.raw.workers : []);
-  const primary = workers[0] || null;
-
-  const names = workers.length > 0
-    ? workers.map(w => w?.name).filter(Boolean).join(', ')
-    : (job?.worker_name || job?.raw?.worker_name || '');
-  if (!names) return null;
-
-  const personType = primary?.person_type ?? job?.assignee_type ?? job?.raw?.assignee_type ?? null;
-  const label = getWorkerLabel(business, personType);
-  const withOwner = ownerAttends(job) ? ' + you' : '';
-
-  let payStatus;
-  if (workers.length > 1) {
-    const allPaid = workers.every(w => Boolean(w?.paid));
-    const anyWithPay = workers.some(w => w?.pay != null && Number(w.pay) > 0);
-    payStatus = allPaid ? 'Paid' : anyWithPay ? 'Not paid yet' : 'Pay not set';
-  } else {
-    const paid = Boolean(primary?.paid ?? job?.worker_paid ?? job?.raw?.worker_paid);
-    const pay = primary?.pay ?? job?.worker_pay ?? job?.raw?.worker_pay ?? null;
-    payStatus = paid
-      ? 'Paid'
-      : (pay != null && Number(pay) > 0 ? 'Not paid yet' : 'Pay not set');
-  }
-
+  const { workers } = job;
   return (
     <div style={{
-      fontFamily: T.font,
-      fontSize: 10.5,
-      fontWeight: 500,
-      lineHeight: 1.35,
-      color: color ?? (onSolid ? 'rgba(255,255,255,0.88)' : T.inkMuted),
-      marginTop: 2,
-      overflow: 'hidden',
-      textOverflow: 'ellipsis',
-      whiteSpace: 'nowrap',
+      fontFamily: T.font, fontSize: 10.5, fontWeight: 500, lineHeight: 1.35, color, marginTop: 2,
+      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
       ...style,
     }}>
-      {label}: {names}{withOwner} · {payStatus}
+      {getWorkerLabel(business, workers[0].person_type)}: {workers.map(w => w.name || 'Unknown').join(', ')}
+      {ownerAttends(job) ? ' + you' : ''} · {payStatus(workers)}
     </div>
   );
 }

@@ -11,11 +11,9 @@ import { OWNER_PERSON_ID, peopleOnJob } from './jobOwner';
 //
 // Returns [{ a, b, minutes, driveMin, personId }].
 export function findSameDayConflicts(jobsOnDay) {
-  if (!Array.isArray(jobsOnDay) || jobsOnDay.length < 2) return [];
-
   const byPerson = new Map();
   for (const j of jobsOnDay) {
-    if (!j || j.isCancelled || j.status === 'Cancelled' || j.job_status === 'Cancelled') continue;
+    if (j.isCancelled) continue;
     const people = peopleOnJob(j);
     for (const personId of people) {
       if (!byPerson.has(personId)) byPerson.set(personId, []);

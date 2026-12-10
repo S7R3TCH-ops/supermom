@@ -18,7 +18,7 @@ import { setJobWorkers, markJobWorkerPaid, fetchJobWorkers, fetchJobWorkersForJo
 import { getClientCreditBalance, getJobIssuedCredit, applyCredit, issueCredit, moveCreditBackFromJob } from './creditsRepo';
 import { logClientError } from '../lib/errorTracking';
 import { PER_JOB_AI_CONTEXT_KEYS, omitKeys, mergeAiContextForJobSave } from '../lib/jobAiContext';
-import { OWNER_PERSON_ID, ownerAttendingValueForSave, sharedPeople } from '../lib/jobOwner';
+import { OWNER_PERSON_ID, sharedPeople } from '../lib/jobOwner';
 export { composeTorontoISO } from '../lib/dateUtils';
 
 function assertWrote(data, op) {
@@ -227,10 +227,7 @@ export async function createJob(payload) {
   const businessId = await getCurrentBusinessId();
   const recurrence = payload.ai_context?.recurrence_rule;
   const { worker_id: assignWorkerId, worker_pay: assignWorkerPay, ...payloadNoWorker } = payload;
-  const cleanPayload = normalizeJobPayload({
-    ...payloadNoWorker,
-    owner_attending: ownerAttendingValueForSave(Boolean(assignWorkerId), payloadNoWorker.owner_attending),
-  });
+  const cleanPayload = normalizeJobPayload(payloadNoWorker);
 
   if (recurrence && recurrence !== 'None') {
     return createRecurringSeries(cleanPayload, businessId, assignWorkerId, assignWorkerPay);
@@ -330,9 +327,6 @@ export async function updateJob(id, patch, seriesAction = 'this', series = {}) {
   const hasWorkerReassignment = 'worker_id' in patch;
   const { worker_id, worker_pay, worker_paid, ...patchNoWorker } = patch;
   const cleanPatch = { ...normalizeJobPayload(patchNoWorker), updated_at: new Date().toISOString() };
-  if (hasWorkerReassignment) {
-    cleanPatch.owner_attending = ownerAttendingValueForSave(Boolean(worker_id), patchNoWorker.owner_attending);
-  }
 
   if (seriesAction === 'this') {
     if (cleanPatch.ai_context) {
@@ -419,8 +413,14 @@ export async function updateJob(id, patch, seriesAction = 'this', series = {}) {
   if (targetErr) throw targetErr;
 
   const { money = null, business = null } = series;
+  const changesWorkers = hasWorkerReassignment || worker_pay !== undefined || worker_paid !== undefined;
+  const currentWorkers = changesWorkers ? await fetchJobWorkersForJobs(targetJobs.map(j => j.id), businessId) : {};
+  // Another visit whose helper was already paid keeps that helper (and its "I'm going too").
+  const keepsPaidHelper = (jobId) => jobId !== id && !!currentWorkers[jobId]?.[0]?.paid;
+
   const data = await Promise.all(targetJobs.map(async (tj) => {
     const jobPatch = { ...seriesPatchBase, ...(money ? seriesMoneyPatch(tj, money, business) : {}) };
+    if (hasWorkerReassignment && keepsPaidHelper(tj.id)) delete jobPatch.owner_attending;
     // An edited note is a new note: reopen it on visits where the old one was marked Done.
     if ('job_notes' in seriesPatchBase && tj.notes_resolved_at
       && (seriesPatchBase.job_notes || '') !== (tj.job_notes || '')) {
@@ -452,15 +452,13 @@ export async function updateJob(id, patch, seriesAction = 'this', series = {}) {
 
   assertWrote(data, 'updateJob:series');
 
-  if (hasWorkerReassignment || worker_pay !== undefined || worker_paid !== undefined) {
-    const current = await fetchJobWorkersForJobs(data.map(j => j.id), businessId);
-    const editedWorkerId = current[id]?.[0]?.worker_id ?? null;
+  if (changesWorkers) {
+    const editedWorkerId = currentWorkers[id]?.[0]?.worker_id ?? null;
     await Promise.all(data.map(j => {
-      const cur = current[j.id]?.[0] ?? null;
+      const cur = currentWorkers[j.id]?.[0] ?? null;
       const isEdited = j.id === id;
-      // Other visits: never rewrite a helper who was already paid, and a pay-only change
-      // is for the same helper's visits.
-      if (!isEdited && cur?.paid) return null;
+      if (keepsPaidHelper(j.id)) return null;
+      // A pay-only change is for the same helper's visits.
       if (!isEdited && !hasWorkerReassignment && (worker_pay === undefined || cur?.worker_id !== editedWorkerId)) return null;
       const nextId = hasWorkerReassignment ? worker_id : cur?.worker_id;
       if (!nextId) return setJobWorkers(j.id, businessId, []);
@@ -1217,7 +1215,6 @@ function decorateJob(j) {
     ...j,
     scheduled_at: iso,
     duration_est: durationMin,
-    owner_attending: j.owner_attending ?? null,
     workers,
     worker_id: primary?.worker_id ?? null,
     worker_name: primary?.name ?? null,
@@ -1235,18 +1232,16 @@ function decorateJob(j) {
 // drive_to.durationValue (seconds), that travel time plus a 15-min comfort
 // buffer replaces the flat windowMinutes threshold. Helper-only clashes always
 // use the flat windowMinutes buffer.
-export function findConflicts(allJobs, scheduledAtISO, durationMin, windowMinutes = 60, candidate = null) {
+// `candidate` = the job being booked: { workers, owner_attending }.
+export function findConflicts(allJobs, scheduledAtISO, durationMin, windowMinutes, candidate) {
   const t = new Date(scheduledAtISO).getTime();
   if (Number.isNaN(t)) return [];
   const endT = t + durationMin * 60_000;
-  const candidateJob = candidate && typeof candidate === 'object'
-    ? candidate
-    : { workers: [], owner_attending: null };
   const conflicts = [];
   for (const j of allJobs) {
     if (j.deleted_at) continue;
     if (j.job_status === 'Cancelled') continue;
-    const shared = sharedPeople(candidateJob, j);
+    const shared = sharedPeople(candidate, j);
     if (shared.length === 0) continue;
     const jt = new Date(j.scheduled_at).getTime();
     if (Number.isNaN(jt)) continue;
@@ -1261,19 +1256,8 @@ export function findConflicts(allJobs, scheduledAtISO, durationMin, windowMinute
         : windowMinutes * 60_000;
       if (gap >= threshold) continue;
     }
-    const conflictWorkerNames = (Array.isArray(j.workers) ? j.workers : [])
-      .filter(w => shared.includes(w?.worker_id ?? w?.id))
-      .map(w => w?.name)
-      .filter(Boolean);
-    if (conflictWorkerNames.length === 0 && j.worker_name && shared.includes(j.worker_id)) {
-      conflictWorkerNames.push(j.worker_name);
-    }
-    conflicts.push({
-      ...j,
-      sharedPeople: shared,
-      conflictOwner,
-      conflictWorkerNames,
-    });
+    const conflictWorkerNames = j.workers.filter(w => shared.includes(w.worker_id)).map(w => w.name).filter(Boolean);
+    conflicts.push({ ...j, conflictOwner, conflictWorkerNames });
   }
   return conflicts;
 }

@@ -5,6 +5,7 @@
 // extra cost keeps it when the series rate changes).
 
 import { buildFinancialPatch, draftRateForJob } from './jobDraftPolicy';
+import { ownerAttendingValueForSave } from './jobOwner';
 import { serviceLocationPatch } from './serviceLocation';
 import { normalizeLocationPhone } from './serviceLocationPhone';
 
@@ -39,6 +40,9 @@ export function buildSeriesChanges(opened, form) {
     patch.worker_pay = workerId ? pay(form.worker_pay) : null;
   } else if (workerId && pay(form.worker_pay) !== pay(opened.worker_pay)) {
     patch.worker_pay = pay(form.worker_pay);
+  }
+  if ('worker_id' in patch || form.owner_attending !== opened.owner_attending) {
+    patch.owner_attending = ownerAttendingValueForSave(!!workerId, form.owner_attending);
   }
   if (!!form.worker_paid !== !!opened.worker_paid) patch.worker_paid = !!form.worker_paid;
 

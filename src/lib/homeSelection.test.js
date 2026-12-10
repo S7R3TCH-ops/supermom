@@ -10,7 +10,6 @@ const mkJob = (id, startIso, endIso, extra = {}) => ({
   status: 'Scheduled',
   payment_status: '',
   workers: [],
-  worker_id: null,
   owner_attending: null,
   ai_context: {},
   ...extra,
@@ -26,13 +25,11 @@ describe('selectHomeDay — owner vs helper-only jobs', () => {
     expect(sel.next?.id).toBe('j1');
     expect(sel.comingUpToday.map(j => j.id)).toEqual(['j2']);
     expect(sel.allDone).toBe(false);
-    expect(sel.hasOnlyHelperJobsToday).toBe(false);
   });
 
   it('mix of owner and helper-only jobs: Next-up skips helper-only, puts helper-only in Coming up today', () => {
     const helperEarly = mkJob('h1', '2026-12-10T09:30:00-05:00', '2026-12-10T10:30:00-05:00', {
       workers: [{ worker_id: 'w1', name: 'Helper A' }],
-      worker_id: 'w1',
       owner_attending: false,
     });
     const ownerLater = mkJob('o1', '2026-12-10T11:00:00-05:00', '2026-12-10T12:00:00-05:00');
@@ -58,14 +55,12 @@ describe('selectHomeDay — owner vs helper-only jobs', () => {
     expect(sel.ownerTodayJobs).toEqual([]);
     expect(sel.next).toBeNull();
     expect(sel.allDone).toBe(false);
-    expect(sel.hasOnlyHelperJobsToday).toBe(true);
     expect(sel.comingUpToday.map(j => j.id)).toEqual(['h1', 'h2']);
   });
 
   it('helper + owner (owner_attending: true) counts as owner job in Next-up and ownerTodayJobs', () => {
     const joint = mkJob('j1', '2026-12-10T10:00:00-05:00', '2026-12-10T11:00:00-05:00', {
       workers: [{ worker_id: 'w1', name: 'Helper A' }],
-      worker_id: 'w1',
       owner_attending: true,
     });
     const sel = selectHomeDay([joint], NOW);

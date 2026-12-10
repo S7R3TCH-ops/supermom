@@ -125,7 +125,7 @@ export default function JobCard({
       </div>
 
       {/* Worker */}
-      <WorkerStatusLine job={j} business={business} T={T} onSolid={isOwing} color={mutedColor} />
+      <WorkerStatusLine job={j} business={business} T={T} color={isOwing ? mutedColor : undefined} />
 
       {/* Overpaid → credit issued */}
       {Number(j.issued_credit) > 0.009 && (

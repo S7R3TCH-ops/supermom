@@ -147,7 +147,12 @@ PWA manifest lives in `vite.config.js` (VitePWA plugin); icons have `#FC4693` pi
 ---
 
 
-## Current version: 0.13.130 - Dec 10, 2026 (recurring date change, code cleanup)
+## Current version: 0.13.131 - Dec 10, 2026 (Statler mark-paid records only what is owed)
+
+**v0.13.131** (**NOT pushed**, branch `claude/statler-mark-paid-partial`; no migration). Full: `docs/changelog/v0.13.131.md`.
+- **`supermom_mark_paid` records total minus earlier non-void payments**, never the full total, and the result tells Statler the amount. Any new server payment path must do the same.
+
+### Previous: 0.13.130 - Dec 10, 2026 (recurring date change, code cleanup)
 
 **v0.13.130** (**LIVE on origin/main `c43f66b` since 2026-12-09; no migration; not phone-checked**). Full: `docs/changelog/v0.13.130.md`.
 - **A new date on a recurring visit moves only that visit**, even with "This and future" / "All in series" (Joel, 2026-12-09). In a series save the new date is the very last write ("future" counts from the stored date), so a failed save can be repeated.

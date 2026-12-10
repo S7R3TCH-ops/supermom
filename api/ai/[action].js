@@ -1512,25 +1512,39 @@ async function statlerTool(req, res, supabase) {
 
     const job = jobs[0];
 
-    if (job.total_amount > 0) {
+    // Record only what is still owed. Earlier payments (applied credit included) already count, and
+    // a retry after the status update below failed must not record the same money twice.
+    const { data: earlier, error: earlierErr } = await supabase
+      .from('payments')
+      .select('amount')
+      .eq('business_id', businessId)
+      .eq('job_id', job.id)
+      .eq('is_void', false);
+    if (earlierErr) return res.status(500).json({ error: 'Failed to check earlier payments' });
+    const alreadyPaid = (earlier ?? []).reduce((sum, p) => sum + Number(p.amount), 0);
+    const owed = Math.max(0, Math.round((Number(job.total_amount) - alreadyPaid) * 100) / 100);
+
+    if (owed > 0) {
       const { error: payErr } = await supabase.from('payments').insert({
         business_id: businessId,
         job_id: job.id,
         client_id: client.id,
-        amount: job.total_amount,
+        amount: owed,
         payment_method: 'Cash',
         payment_date: new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto' }).format(new Date()),
       });
       if (payErr) return res.status(500).json({ error: 'Failed to insert payment' });
     }
 
-    const { error: updateErr } = await supabase.from('jobs').update({ payment_status: 'Paid' }).eq('id', job.id);
+    const { error: updateErr } = await supabase.from('jobs').update({ payment_status: 'Paid' }).eq('id', job.id).eq('business_id', businessId);
     if (updateErr) return res.status(500).json({ error: 'Failed to update job status' });
 
     const replyName = client.company_name?.trim()
       || [client.first_name, client.last_name].filter(Boolean).join(' ').trim()
       || clientName;
-    return res.status(200).json({ result: `Successfully marked most recent completed job (ID: ${job.id}) as Paid for ${replyName}.` });
+    const before = alreadyPaid > 0 ? ` $${alreadyPaid.toFixed(2)} was already paid before this.` : '';
+    const money = owed > 0 ? `Recorded a cash payment of $${owed.toFixed(2)}.${before}` : `No new payment was recorded.${before}`;
+    return res.status(200).json({ result: `Successfully marked most recent completed job (ID: ${job.id}) as Paid for ${replyName}. ${money}` });
   }
 
   return res.status(400).json({ error: `Unknown statler action: ${action}` });

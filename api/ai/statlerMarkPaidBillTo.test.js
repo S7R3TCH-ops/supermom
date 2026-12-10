@@ -84,3 +84,71 @@ describe('supermom_mark_paid honours Bill-To', () => {
     expect(personOut.body.result).toContain('for Jane Doe.');
   });
 });
+
+describe('supermom_mark_paid records only what is still owed', () => {
+  const pay = (amount, extra = {}) => ({
+    id: `p${amount}`, business_id: BIZ, job_id: 'mine', client_id: 'svc1', amount, payment_method: 'Cash', is_void: false, ...extra,
+  });
+  const setUp = (payments, jobExtra = {}) => {
+    fake = createFakeSupabase({
+      clients: [{ id: 'svc1', business_id: BIZ, first_name: 'Jane', last_name: 'Doe' }],
+      jobs: [job('mine', '2026-10-01', jobExtra)],
+      payments,
+    });
+  };
+  const added = () => fake.writes.filter(w => w.table === 'payments').flatMap(w => w.rows.map(r => r.amount));
+  const status = () => fake.db.jobs[0].payment_status;
+
+  it('a partly paid job gets only the rest', async () => {
+    setUp([pay(60)], { payment_status: 'Partial' });
+    const out = await markPaid('Jane Doe');
+    expect(added()).toEqual([40]);
+    expect(status()).toBe('Paid');
+    expect(out.body.result).toContain('$40.00');
+    expect(out.body.result).toContain('$60.00');
+  });
+
+  it('counts applied credit, ignores voided payments, and stays exact to the cent', async () => {
+    setUp([pay(33.1, { payment_method: 'Credit' }), pay(33.2), pay(50, { is_void: true })], { payment_status: 'Partial' });
+    await markPaid('Jane Doe');
+    expect(added()).toEqual([33.7]);
+  });
+
+  it('adds no payment when the job is already covered, but still marks it Paid', async () => {
+    setUp([pay(100)], { payment_status: 'Partial' });
+    const out = await markPaid('Jane Doe');
+    expect(added()).toEqual([]);
+    expect(status()).toBe('Paid');
+    expect(out.body.result).toMatch(/already paid/);
+  });
+
+  it('a retry after the status update failed does not record the payment twice', async () => {
+    setUp([]);
+    const from = fake.supabase.from;
+    let failing = true;
+    fake.supabase.from = t => {
+      const b = from(t);
+      if (t !== 'jobs') return b;
+      const update = b.update;
+      b.update = patch => (failing ? { eq() { return this; }, then: ok => ok({ error: { message: 'down' } }) } : update(patch));
+      return b;
+    };
+    expect((await markPaid('Jane Doe')).code).toBe(500);
+    failing = false;
+    expect((await markPaid('Jane Doe')).code).toBe(200);
+    expect(added()).toEqual([100]);
+    expect(status()).toBe('Paid');
+  });
+
+  it('writes nothing when earlier payments cannot be read', async () => {
+    setUp([pay(60)], { payment_status: 'Partial' });
+    const from = fake.supabase.from;
+    fake.supabase.from = t => {
+      const b = from(t);
+      if (t === 'payments') b.select = () => ({ eq() { return this; }, then: ok => ok({ data: null, error: { message: 'down' } }) });
+      return b;
+    };
+    expect((await markPaid('Jane Doe')).code).toBe(500);
+    expect(fake.writes).toHaveLength(0);
+  });
+});

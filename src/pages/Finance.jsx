@@ -731,7 +731,7 @@ function WorkersOwedCard({ T, workers, business }) {
       <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px', color: T.inkMuted, marginBottom: 10 }}>Still owed to your team · All time</div>
       {workers.map((w, i) => {
         const last = i === workers.length - 1;
-        const noPay = w.noPayDates.map(d => parseDate(d)?.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) || 'no date').join(', ');
+        const noPay = w.noPayDates.map(d => parseDate(d)?.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/Toronto' }) || 'no date').join(', ');
         return (
           <div key={w.worker_id} style={{ display: 'flex', alignItems: 'center', gap: 10, borderBottom: last ? 'none' : `1px solid ${T.cardBorder}`, paddingBottom: last ? 0 : 8, marginBottom: last ? 0 : 8 }}>
             <div style={{ flex: 1, minWidth: 0 }}>
@@ -741,7 +741,7 @@ function WorkersOwedCard({ T, workers, business }) {
               </div>
               {noPay && <div style={{ fontFamily: T.font, fontSize: 10, fontWeight: 600, color: T.amberFg, marginTop: 2 }}>Not counted, no pay amount set: {noPay}</div>}
             </div>
-            <AmtCell amount={fmtMoney(w.owed)} size={14} color={T.ink} />
+            <AmtCell amount={w.owed > 0 ? fmtMoney(w.owed) : '—'} size={14} color={T.ink} />
           </div>
         );
       })}

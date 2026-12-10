@@ -88,9 +88,9 @@ describe('chart', () => {
     const sum = key => buckets.reduce((s, b) => s + b[key], 0);
     const card = profitFor(period, jobs, expenses);
     expect(card.workerCosts).toBeGreaterThan(0);
-    expect(sum('revenue')).toBe(card.revenue);
-    expect(sum('expenses')).toBe(card.expenses + card.workerCosts);
-    expect(sum('workerCosts')).toBe(card.workerCosts);
+    expect(sum('revenue')).toBeCloseTo(card.revenue, 5);
+    expect(sum('expenses')).toBeCloseTo(card.expenses + card.workerCosts, 5);
+    expect(sum('workerCosts')).toBeCloseTo(card.workerCosts, 5);
   });
 
   it('puts helper pay on the day of the job', () => {

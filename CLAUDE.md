@@ -60,7 +60,7 @@ React (Vite), Supabase (Auth + Postgres), Vercel, React Context state, inline st
 | `businesses` | One row per business; `ai_profile` jsonb for persona. `push_alerts_enabled` (boolean, default true) — per-tenant lockscreen-push master switch, added v0.13.72. |
 | `users` | `auth.users.id` → `business_id`, role (`owner`/`admin`/`worker`). |
 | `clients` | Business-scoped. `ai_context` jsonb, `tags` array. `company_name` (text, v0.13.122: set = a company client, `first_name` then holds the contact person), `unit_number` (text, shown on address + invoice), `service_locations` (jsonb array of saved places, v0.13.126). |
-| `jobs` | `service_location` (jsonb snapshot `{label,street,unit,city,province,postal_code,contact_name,contact_phone}`, NULL = the client's own address, v0.13.126), `bill_to_client_id` (uuid FK clients, `ON DELETE RESTRICT`, NULL = bill the service client, v0.13.122; same-tenant trigger), `scheduled_date` + `scheduled_time`, `pricing_type` (Hourly/Flat), `flat_rate`, `total_amount`, `actual_duration`, `additional_costs_json`, `worker_id`, `worker_pay`, `worker_paid`, `tax_enabled` (nullable), `notes_resolved_at` (nullable timestamptz — NULL = the job's `job_notes` is an open action item, set = marked done; see v0.13.71). |
+| `jobs` | `owner_attending` (boolean, NULL = not set, v0.13.129: the owner goes too when a helper is assigned; see `src/lib/jobOwner.js`), `service_location` (jsonb snapshot `{label,street,unit,city,province,postal_code,contact_name,contact_phone}`, NULL = the client's own address, v0.13.126), `bill_to_client_id` (uuid FK clients, `ON DELETE RESTRICT`, NULL = bill the service client, v0.13.122; same-tenant trigger), `scheduled_date` + `scheduled_time`, `pricing_type` (Hourly/Flat), `flat_rate`, `total_amount`, `actual_duration`, `additional_costs_json`, `worker_id`, `worker_pay`, `worker_paid`, `tax_enabled` (nullable), `notes_resolved_at` (nullable timestamptz — NULL = the job's `job_notes` is an open action item, set = marked done; see v0.13.71). |
 | `invoices` | One row per invoice. `show_service_address` (boolean, default false, v0.13.127) = print the jobs' service address on this invoice/receipt. `kind` (`'job'` default / `'period'`, v0.13.122), `period_start`/`period_end` (date, period invoices), `invoice_date`, `due_date` (= invoice date, except period invoices = invoice date + 15), `status` (Draft/Sent/Paid/Overdue/Void), `client_id` (the billed client: the company on a period invoice). |
 | `invoice_jobs` | Links jobs to invoices. `UNIQUE (job_id)` (one invoice per job, v0.13.122). |
 | `job_templates` | Recurring-series template (jobs link by `jobs.template_id`). `bill_to_client_id` (v0.13.122) = series default Bill to. |
@@ -147,7 +147,15 @@ PWA manifest lives in `vite.config.js` (VitePWA plugin); icons have `#FC4693` pi
 ---
 
 
-## Current version: 0.13.128 - Dec 9, 2026 (release: calendar connect auth, service address, helper on Google event)
+## Current version: 0.13.129 - Dec 9, 2026 (recurring-job save fix, Wingmom jobs)
+
+**v0.13.129** (**LIVE on origin/main `67d6167` since 2026-12-09; migration `supabase/migrations/20261210010000_owner_attending.sql` RUN on prod 2026-12-09 and verified; not phone-checked**). Full: `docs/changelog/v0.13.129.md`.
+- **A "This and future" / "All in series" save writes only what changed** (`src/lib/seriesEdit.js`: `buildSeriesChanges`, `seriesMoneyPatch`). Never pass a whole job patch to `updateJob` with a series scope: it goes to every visit. Money goes in the 4th argument and is worked out per visit.
+- **Who goes to a job has one rule: `src/lib/jobOwner.js`** (shared by `src/` and `api/`). Helper assigned = only they go, unless `jobs.owner_attending` is true. A job loaded without `workers` attached reads as the owner's, so always attach them.
+- Drive times (paid Maps calls), Next up, leave-by and the leave alert cover only jobs the owner goes to. Server helper lookup: `api/_lib/jobWorkers.js`.
+- Helper line on cards: `src/components/ui/WorkerStatusLine.jsx`, never an amount.
+
+### Previous: 0.13.128 - Dec 9, 2026 (calendar connect auth, service address, helper on Google event)
 
 **v0.13.128** (**LIVE on origin/main `ea546f9` since 2026-12-09; includes v0.13.126 + v0.13.127; migration `supabase/migrations/20261206010000_service_locations.sql` RUN on prod 2026-12-09 and verified; not phone-checked**). Full: `docs/changelog/v0.13.128.md`.
 - **Google Calendar connect requires the signed-in owner** (or super admin): `login.js` is an authenticated POST returning `{ url }`, the state is HMAC-signed (`api/_lib/gcalOauth.js`, key derived from `GOOGLE_CLIENT_SECRET`, no new env var), `callback.js` re-checks permission before writing. Connect only works from the `APP_BASE_URL` host.

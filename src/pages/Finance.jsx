@@ -13,6 +13,10 @@ import { EmptyActivity, NoResults } from '../components/ui/Illustrations';
 import OfflineMessage from '../components/ui/OfflineMessage';
 import { fmtMoney } from '../lib/money';
 import { computeMileageStats } from '../lib/financeMileage';
+import {
+  parseDate, getPeriodRange, filterByPeriod, computeChartBuckets, buildRevenueItems,
+  buildWorkerCostItems, computeProfit, computeWorkersOwed, buildJobsCsvRows,
+} from '../lib/financeSummary';
 
 const periods = ['Week', 'Month', 'Year', 'All'];
 
@@ -24,128 +28,6 @@ function makeStatusPill(T) {
     scheduled: { bg: 'rgba(59,130,246,0.12)',  color: '#3B82F6', label: 'Scheduled' },
     cancelled: { bg: 'rgba(55,65,81,0.12)',    color: '#6B7280', label: 'Cancelled' },
   };
-}
-
-// Parse a date value — handles YYYY-MM-DD strings as local dates (not UTC)
-function parseDate(val) {
-  if (!val) return null;
-  if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val)) {
-    const [y, m, d] = val.split('-').map(Number);
-    return new Date(y, m - 1, d);
-  }
-  const d = new Date(val);
-  return isNaN(d.getTime()) ? null : d;
-}
-
-function getMondayOfWeek(date) {
-  const d = new Date(date);
-  const day = d.getDay(); // 0=Sun
-  const diff = day === 0 ? -6 : 1 - day;
-  d.setDate(d.getDate() + diff);
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
-
-function getPeriodRange(period) {
-  const now = new Date();
-  if (period === 'All') return null;
-  if (period === 'Week') {
-    const start = getMondayOfWeek(now);
-    const end = new Date(start);
-    end.setDate(start.getDate() + 6);
-    end.setHours(23, 59, 59, 999);
-    return { start, end };
-  }
-  if (period === 'Month') {
-    return {
-      start: new Date(now.getFullYear(), now.getMonth(), 1),
-      end: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999),
-    };
-  }
-  if (period === 'Year') {
-    return {
-      start: new Date(now.getFullYear(), 0, 1),
-      end: new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999),
-    };
-  }
-  return null;
-}
-
-function filterByPeriod(items, range, dateField) {
-  if (!range) return items;
-  return items.filter(item => {
-    const raw = item[dateField] ?? item.raw?.[dateField];
-    const d = parseDate(raw);
-    if (!d) return false;
-    return d >= range.start && d <= range.end;
-  });
-}
-
-function computeChartBuckets(period, completedJobs, expenses) {
-  const now = new Date();
-  let buckets = [];
-
-  if (period === 'Week') {
-    const monday = getMondayOfWeek(now);
-    for (let i = 0; i < 7; i++) {
-      const d = new Date(monday);
-      d.setDate(monday.getDate() + i);
-      buckets.push({
-        label: d.toLocaleDateString('en-US', { weekday: 'narrow' }),
-        start: new Date(d.getFullYear(), d.getMonth(), d.getDate()),
-        end: new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1),
-      });
-    }
-  } else if (period === 'Month') {
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-    const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-    let ws = new Date(monthStart);
-    let wn = 1;
-    while (ws <= monthEnd) {
-      const we = new Date(ws);
-      we.setDate(ws.getDate() + 7);
-      buckets.push({ label: `Wk${wn}`, start: new Date(ws), end: we });
-      ws.setDate(ws.getDate() + 7);
-      wn++;
-    }
-  } else if (period === 'Year') {
-    for (let m = 0; m < 12; m++) {
-      buckets.push({
-        label: new Date(now.getFullYear(), m, 1).toLocaleDateString('en-US', { month: 'short' }),
-        start: new Date(now.getFullYear(), m, 1),
-        end: new Date(now.getFullYear(), m + 1, 1),
-      });
-    }
-  } else {
-    const allDates = [
-      ...completedJobs.map(j => parseDate(j.scheduled_at || j.raw?.scheduled_at)),
-      ...expenses.map(e => parseDate(e.expense_date || e.created_at)),
-    ].filter(Boolean);
-    if (allDates.length === 0) return [];
-    const minDate = new Date(Math.min(...allDates.map(d => d.getTime())));
-    const maxDate = new Date(Math.max(...allDates.map(d => d.getTime())));
-    let cur = new Date(minDate.getFullYear(), minDate.getMonth(), 1);
-    const stop = new Date(maxDate.getFullYear(), maxDate.getMonth() + 1, 1);
-    while (cur < stop) {
-      const next = new Date(cur.getFullYear(), cur.getMonth() + 1, 1);
-      buckets.push({
-        label: cur.toLocaleDateString('en-US', { month: 'short' }),
-        start: new Date(cur),
-        end: next,
-      });
-      cur = next;
-    }
-  }
-
-  return buckets.map(b => ({
-    label: b.label,
-    revenue: completedJobs
-      .filter(j => { const d = parseDate(j.scheduled_at || j.raw?.scheduled_at); return d && d >= b.start && d < b.end; })
-      .reduce((s, j) => s + computeJobSubtotal(j), 0),
-    expenses: expenses
-      .filter(e => { const d = parseDate(e.expense_date || e.created_at); return d && d >= b.start && d < b.end; })
-      .reduce((s, e) => s + Number(e.amount || 0), 0),
-  }));
 }
 
 const TrendChart = memo(function TrendChart({ data, T, mode, idPrefix = 'fc' }) {
@@ -190,7 +72,7 @@ const TrendChart = memo(function TrendChart({ data, T, mode, idPrefix = 'fc' }) 
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
           <div style={{ width: 14, height: 2.5, borderRadius: 2, background: '#6B7280' }} />
-          <span style={{ fontSize: 9, fontWeight: 700, color: T.inkMuted, textTransform: 'uppercase', letterSpacing: '0.4px' }}>Expenses</span>
+          <span style={{ fontSize: 9, fontWeight: 700, color: T.inkMuted, textTransform: 'uppercase', letterSpacing: '0.4px' }}>{data.some(d => d.workerCosts > 0) ? 'Expenses + worker costs' : 'Expenses'}</span>
         </div>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 100, display: 'block' }}>
@@ -344,11 +226,7 @@ export default function Finance() {
   );
 
   // Annotated job items ready to pass to the detail sheet
-  const revenueItems = useMemo(() => completedPeriodJobs.map(j => ({
-    ...j.raw,
-    client_name: j.client_name,
-    total: computeJobSubtotal(j),
-  })), [completedPeriodJobs]);
+  const revenueItems = useMemo(() => buildRevenueItems(completedPeriodJobs), [completedPeriodJobs]);
 
   const outstandingItems = useMemo(() =>
     completedPeriodJobs
@@ -366,23 +244,10 @@ export default function Finance() {
     [completedPeriodJobs],
   );
 
-  // One item per worker assigned to a completed job (job_workers rows) — a job
-  // with 2+ workers contributes 2+ line items here, each with its own pay/paid.
-  const workerCostItems = useMemo(() =>
-    completedPeriodJobs.flatMap(j =>
-      (j.workers || [])
-        .filter(w => Number(w.pay) > 0)
-        .map(w => ({
-          ...j.raw,
-          client_name: j.client_name,
-          worker_name: w.name,
-          amount: Number(w.pay),
-          worker_paid: w.paid ?? false,
-          _itemType: 'worker_cost',
-        }))
-    ),
-    [completedPeriodJobs],
-  );
+  const workerCostItems = useMemo(() => buildWorkerCostItems(completedPeriodJobs), [completedPeriodJobs]);
+
+  // All jobs on purpose: pay still owed doesn't depend on the selected period.
+  const workersOwed = useMemo(() => computeWorkersOwed(allJobs), [allJobs]);
 
   const hstItems = useMemo(() => completedPeriodJobs.map(j => {
     const f = computeJobFinancials(j);
@@ -394,13 +259,10 @@ export default function Finance() {
     [hstItems]
   );
 
-  const stats = useMemo(() => {
-    const revenue = revenueItems.reduce((s, j) => s + j.total, 0);
-    const outstanding = outstandingItems.reduce((s, j) => s + j.total, 0);
-    const expenses = periodExpenses.reduce((s, e) => s + Number(e.amount || 0), 0);
-    const workerCosts = workerCostItems.reduce((s, w) => s + w.amount, 0);
-    return { revenue, outstanding, expenses, workerCosts, profit: revenue - expenses - workerCosts };
-  }, [revenueItems, outstandingItems, periodExpenses, workerCostItems]);
+  const stats = useMemo(() => ({
+    ...computeProfit(revenueItems, periodExpenses, workerCostItems),
+    outstanding: outstandingItems.reduce((s, j) => s + j.total, 0),
+  }), [revenueItems, outstandingItems, periodExpenses, workerCostItems]);
 
   const chartData = useMemo(
     () => computeChartBuckets(period, completedPeriodJobs, periodExpenses),
@@ -643,6 +505,8 @@ export default function Finance() {
           )}
         </div>
 
+        {workersOwed.length > 0 && <WorkersOwedCard T={T} workers={workersOwed} business={business} />}
+
         {/* Top 5 clients */}
         {top5Clients.length > 0 && (
           <div style={{ background: T.card, border: `1.5px solid ${T.cardBorder}`, borderRadius: 16, padding: '14px', marginBottom: 16 }}>
@@ -762,27 +626,7 @@ export default function Finance() {
             <button
               type="button"
               onClick={() => {
-                const rows = [
-                  ['Date', 'Client', 'Service', 'Pricing', 'Duration (hrs)', 'Subtotal', 'HST', 'Total', 'Payment Method', 'Payment Status', getWorkerLabel(business, 'worker'), `${getWorkerLabel(business, 'worker')} Pay`, `${getWorkerLabel(business, 'worker')} Paid`],
-                ];
-                completedPeriodJobs.forEach(j => {
-                  const f = computeJobFinancials(j);
-                  rows.push([
-                    j.raw?.scheduled_date || '',
-                    j.client_name || '',
-                    j.raw?.service_name || '',
-                    j.raw?.pricing_type || '',
-                    j.raw?.actual_duration ?? j.raw?.estimated_hours ?? '',
-                    f.subtotal.toFixed(2),
-                    f.taxAmount.toFixed(2),
-                    f.total.toFixed(2),
-                    j.raw?.payment_method || '',
-                    j.raw?.payment_status || '',
-                    j.worker_name || '',
-                    j.raw?.worker_pay != null ? Number(j.raw.worker_pay).toFixed(2) : '',
-                    j.raw?.worker_paid ? 'Yes' : (j.raw?.worker_pay != null ? 'No' : ''),
-                  ]);
-                });
+                const rows = buildJobsCsvRows(completedPeriodJobs, getWorkerLabel(business, 'worker'));
                 const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
                 const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
                 const url = URL.createObjectURL(blob);
@@ -877,6 +721,30 @@ export default function Finance() {
       </div>
 
       <NewExpenseSheet isOpen={showNewExpense} onClose={() => setShowNewExpense(false)} />
+    </div>
+  );
+}
+
+function WorkersOwedCard({ T, workers, business }) {
+  return (
+    <div style={{ background: T.card, border: `1.5px solid ${T.cardBorder}`, borderRadius: 16, padding: '14px', marginBottom: 16 }}>
+      <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px', color: T.inkMuted, marginBottom: 10 }}>Still owed to your team · All time</div>
+      {workers.map((w, i) => {
+        const last = i === workers.length - 1;
+        const noPay = w.noPayDates.map(d => parseDate(d)?.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) || 'no date').join(', ');
+        return (
+          <div key={w.worker_id} style={{ display: 'flex', alignItems: 'center', gap: 10, borderBottom: last ? 'none' : `1px solid ${T.cardBorder}`, paddingBottom: last ? 0 : 8, marginBottom: last ? 0 : 8 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontFamily: T.serif, fontSize: 13, fontWeight: 500, color: T.ink, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{w.name}</div>
+              <div style={{ fontFamily: T.font, fontSize: 10, color: T.inkMuted }}>
+                {getWorkerLabel(business, w.person_type)}{w.jobs > 0 ? ` · ${w.jobs} unpaid job${w.jobs !== 1 ? 's' : ''}` : ''}
+              </div>
+              {noPay && <div style={{ fontFamily: T.font, fontSize: 10, fontWeight: 600, color: T.amberFg, marginTop: 2 }}>Not counted, no pay amount set: {noPay}</div>}
+            </div>
+            <AmtCell amount={fmtMoney(w.owed)} size={14} color={T.ink} />
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -105,7 +105,7 @@ React (Vite), Supabase (Auth + Postgres), Vercel, React Context state, inline st
 - `src/data/jobWorkersRepo.js` is the repo layer: `fetchJobWorkers`, `fetchJobWorkersForJobs` (batch), `setJobWorkers` (replace-set, preserves `paid_at` when a worker's paid state hasn't changed), `markJobWorkerPaid`.
 - `src/data/jobsRepo.js`'s `decorateJob` attaches a `workers[]` array to every job row, plus derived convenience fields from `workers[0]` (`worker_id`, `worker_name`, `worker_pay`, `worker_paid`, `assignee_type`) — the UI still only assigns one worker per job, so these singular fields keep every existing screen (JobDetailSheet, PostJobSheet, JobCard, FinancialMathBreakdown) working unchanged.
 - **Deliberately avoids PostgREST nested-embed selects** (e.g. `job_workers(worker_id, workers(name))`) on `job_workers.worker_id` — it's a brand-new FK and this codebase already avoids embedding fresh FKs elsewhere (`workersRepo.js`'s `fetchWorkersWithSkills`) since PostgREST's schema cache isn't guaranteed to have picked it up. Batch-fetch + merge in JS instead.
-- `computeJobFinancials`'s `workerCost` now sums `pay` across a `job.workers[]` array (was a single `worker_pay` scalar) — still informational only, never added to the client-facing total. `Finance.jsx`'s `workerCostItems` flatMaps over each job's `workers[]`, one line item per worker, preserving the existing accrual semantics (`profit = revenue − expenses − workerCosts`, summed regardless of `paid` status).
+- `computeJobFinancials`'s `workerCost` now sums `pay` across a `job.workers[]` array (was a single `worker_pay` scalar) — still informational only, never added to the client-facing total. `buildWorkerCostItems` (`src/lib/financeSummary.js`) flatMaps over each job's `workers[]`, one line item per worker, preserving the existing accrual semantics (`profit = revenue − expenses − workerCosts`, summed regardless of `paid` status).
 - Migration `supabase/migrations/20260722010406_add_worker_pay_model.sql` was run in Supabase SQL Editor 2026-07-22, before the v0.13.29 push — confirmed clean (0 jobs had `worker_id` set in prod at the time, so 0 backfill rows).
 
 ### RLS policy state (May 30, 2026)
@@ -147,9 +147,15 @@ PWA manifest lives in `vite.config.js` (VitePWA plugin); icons have `#FC4693` pi
 ---
 
 
-## Current version: 0.13.131 - Dec 10, 2026 (Statler mark-paid records only what is owed)
+## Current version: 0.13.132 - Dec 10, 2026 (Finance: helper pay in chart, pay still owed, CSV adds up; ships with v0.13.131)
 
-**v0.13.131** (**NOT pushed**, branch `claude/statler-mark-paid-partial`; no migration). Full: `docs/changelog/v0.13.131.md`.
+**v0.13.132** (**NOT pushed**, branch `claude/release-131-132`; ships in one push with v0.13.131; no migration). Full: `docs/changelog/v0.13.132.md`.
+- **All Finance page sums live in `src/lib/financeSummary.js`** (tested). Don't put sums back in `Finance.jsx`.
+- "Still owed to your team" covers all jobs on purpose, not the selected period.
+
+### Previous: 0.13.131 - Dec 10, 2026 (Statler mark-paid records only what is owed)
+
+**v0.13.131** (**NOT pushed**, ships with v0.13.132; no migration). Full: `docs/changelog/v0.13.131.md`.
 - **`supermom_mark_paid` records total minus earlier non-void payments**, never the full total, and the result tells Statler the amount. Any new server payment path must do the same.
 
 ### Previous: 0.13.130 - Dec 10, 2026 (recurring date change, code cleanup)

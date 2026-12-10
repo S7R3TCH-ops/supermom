@@ -29,6 +29,7 @@ import { RECURRENCE } from '../../data/services';
 import { uploadFile, getSignedUrls, getSignedUrl } from '../../lib/storage';
 import { generateCommandBrief, speakBrief, stopSpeaking, fetchClientBrief } from '../../data/ai';
 import { getWorkerLabel } from '../../lib/labels';
+import { ownerAttends, ownerAttendingValueForSave } from '../../lib/jobOwner';
 import { queryClient } from '../../lib/queryClient';
 import { supabase } from '../../lib/supabase';
 import GrabBar from '../ui/GrabBar';
@@ -397,6 +398,9 @@ export default function JobDetailSheet({ jobId, onClose }) {
         worker_id:       form.worker_id || null,
         worker_pay:      form.worker_id && form.worker_pay !== '' ? Number(form.worker_pay) : null,
         worker_paid:     form.worker_paid ?? false,
+        ...((form.worker_id || null) !== (job.worker_id || null) || Boolean(form.owner_attending) !== (job.owner_attending === true)
+          ? { owner_attending: ownerAttendingValueForSave(Boolean(form.worker_id), form.owner_attending) }
+          : {}),
         actual_duration: (isCompleted && !hoursLocked) ? billableHours : undefined,
         ...buildFinancialPatch({
           pricing_type: form.pricing_type,
@@ -450,6 +454,7 @@ export default function JobDetailSheet({ jobId, onClose }) {
       worker_id:       job.worker_id || null,
       worker_pay:      job.worker_pay != null ? String(job.worker_pay) : '',
       worker_paid:     job.worker_paid ?? false,
+      owner_attending: job.owner_attending === true,
       tax_enabled:     job.tax_enabled ?? (business?.tax_enabled ?? false),
     };
     openedFormRef.current = opened; // what a series save compares against
@@ -741,7 +746,7 @@ function ReadMode({
             />
           )}
           {job.worker_name && (
-            <Row T={T} label={getWorkerLabel(business, job.assignee_type)} value={`${job.worker_name}${job.worker_pay != null ? ` · $${Number(job.worker_pay).toFixed(0)}` : ''}`} last />
+            <Row T={T} label={getWorkerLabel(business, job.assignee_type)} value={`${job.worker_name}${ownerAttends(job) ? ' + you' : ''}${job.worker_pay != null ? ` · $${Number(job.worker_pay).toFixed(0)}` : ''}`} last />
           )}
         </InfoCard>
 
@@ -1252,7 +1257,7 @@ function EditMode({ job, stage, form, setForm, services, workers, business, T, m
               onChange={e => {
                 const wid = e.target.value || null;
                 set('worker_id', wid);
-                if (!wid) { set('worker_pay', ''); return; }
+                if (!wid) { set('worker_pay', ''); set('owner_attending', false); return; }
                 const w = workers.find(x => x.id === wid);
                 if (w?.skills?.length > 0) {
                   const svcName = (form.service_name || '').toLowerCase();
@@ -1282,6 +1287,24 @@ function EditMode({ job, stage, form, setForm, services, workers, business, T, m
             </select>
           </Field>
           </>
+        )}
+        {form.worker_id && (
+          <label style={{
+            minHeight: 44, padding: '8px 12px', borderRadius: 10, marginBottom: 10,
+            background: T.card, border: `1px solid ${form.owner_attending ? T.pink : T.cardBorder}`,
+            display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer',
+            boxSizing: 'border-box',
+          }}>
+            <input
+              type="checkbox"
+              checked={Boolean(form.owner_attending)}
+              onChange={e => set('owner_attending', e.target.checked)}
+              style={{ width: 18, height: 18, accentColor: T.pink, flexShrink: 0 }}
+            />
+            <span style={{ fontFamily: T.font, fontSize: 13, fontWeight: 600, color: T.ink }}>
+              I'm going too
+            </span>
+          </label>
         )}
         {form.worker_id && (
           <Field T={T} label="Pay for this job ($)"><input type="number" value={form.worker_pay} onChange={e => set('worker_pay', e.target.value)} style={{ ...iStyle(T), width: '100%' }} /></Field>

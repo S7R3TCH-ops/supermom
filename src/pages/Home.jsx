@@ -12,6 +12,8 @@ import { generateCommandBrief, speakBrief, stopSpeaking } from '../data/ai';
 import { updateDailyRoutes, DEFAULT_HOME_ADDRESS } from '../lib/maps';
 import { routeNeedsUpdate, groupUpcomingByDay } from '../lib/routeChain';
 import { getBriefingMessage } from '../lib/briefingMessages';
+import { selectHomeDay } from '../lib/homeSelection';
+import { ownerAttends } from '../lib/jobOwner';
 import { updateJob, setJobNoteResolved, patchJobAiContext } from '../data/jobsRepo';
 import { notifyDataChangedNow } from '../data/events';
 import { isNoteOpen, isNoteDone, isNoteOpenAnyAge } from '../lib/noteState';
@@ -22,7 +24,7 @@ import { useKeyboardFocus } from '../hooks/useKeyboardFocus';
 import { usePushSubscription } from '../hooks/usePushSubscription';
 import { sameDay, getWeekRange, fmtTime12, dateBrief, fmtDuration, computeArrivalMs } from '../lib/dateUtils';
 import { computeJobTotal } from '../lib/financialMath';
-import { getWorkerLabel } from '../lib/labels';
+import WorkerStatusLine from '../components/ui/WorkerStatusLine';
 import { freshLiveDrives, addressSnapshot, anyAddressChanged } from '../lib/liveDrives';
 import OfflineMessage from '../components/ui/OfflineMessage';
 import JobCard from '../components/cards/JobCard';
@@ -138,6 +140,11 @@ export default function Home() {
       .sort((a, b) => a.start - b.start);
   }, [allJobs, today]);
 
+  const { ownerTodayJobs, activeJob, next, comingUpToday: todayUpcoming, allDone } = useMemo(
+    () => selectHomeDay(todayJobs, now),
+    [todayJobs, now]
+  );
+
   // Resume handler: refresh clock, reload if date changed or away >30 min, re-fetch drives if stale.
   // Placed here (after todayJobs) to avoid TDZ — todayJobs is const, accessing it in the dep array
   // before its declaration crashes the production bundle.
@@ -162,16 +169,14 @@ export default function Home() {
         setToday(currentDate);
       }
       
-      if (todayJobs.length > 0 && Date.now() - lastFetchTimeRef.current > 10 * 60 * 1000) {
+      if (ownerTodayJobs.length > 0 && Date.now() - lastFetchTimeRef.current > 10 * 60 * 1000) {
         fetchLocationDrives();
       }
     }
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [todayJobs, today]);
-
-  const allDone = todayJobs.length > 0 && !todayJobs.some(j => j.status === 'Scheduled' || j.payment_status !== 'Paid');
+  }, [ownerTodayJobs, today]);
 
   const displayRevenue = useMemo(
     () => allWeekJobs.reduce((s, j) => s + computeJobTotal(j), 0),
@@ -196,14 +201,6 @@ export default function Home() {
       .reduce((s, j) => s + computeJobTotal(j), 0);
   }, [allJobs, monthlyGoal]);
 
-  const activeJob = todayJobs.find(j => j.status === 'Scheduled' && j.ai_context?.clock_in_time != null);
-
-  const firstScheduled = todayJobs.find(j =>
-    j.status === 'Scheduled' && j.payment_status !== 'Paid' && j.end > now
-  );
-  const next = (activeJob && firstScheduled?.id === activeJob.id)
-    ? todayJobs.find(j => j.status === 'Scheduled' && j.payment_status !== 'Paid' && j.id !== activeJob.id && j.end > now)
-    : firstScheduled;
   const isNowWindow = next ? (now >= next.start && now < next.end) : false;
 
   const attentionItems = useMemo(() => {
@@ -327,25 +324,16 @@ export default function Home() {
       }, 0);
   }, [allWeekJobs]);
 
-  const todayUpcoming = useMemo(() => {
-    return todayJobs.filter(j =>
-      j.id !== activeJob?.id &&
-      j.id !== next?.id &&
-      j.start >= now &&
-      j.status === 'Scheduled'
-    );
-  }, [todayJobs, activeJob, next, now]);
-
   const locationFetchedRef = useRef(false);
-  const routesFetchedRef = useRef(false);
+  const routesFetchedRef = useRef('');
   const upcomingRoutesRef = useRef(new Set());
   const windowJobIdRef = useRef(null);
   const lastFetchTimeRef = useRef(0);
 
-  // Which job is currently in its scheduled time window (time-based, no clock-in needed)
+  // Which job the owner attends is currently in its scheduled time window (time-based, no clock-in needed)
   const currentWindowJobId = useMemo(
-    () => todayJobs.find(j => now >= j.start && now < j.end && j.status === 'Scheduled')?.id ?? null,
-    [todayJobs, now]
+    () => ownerTodayJobs.find(j => now >= j.start && now < j.end && j.status === 'Scheduled')?.id ?? null,
+    [ownerTodayJobs, now]
   );
 
   const handleReadAloud = (e) => {
@@ -354,10 +342,9 @@ export default function Home() {
       stopSpeaking();
       setIsSpeaking(false);
     } else {
-      const driveText =
-        locationDrives[next?.id]?.duration ||
-        next?.raw?.ai_context?.drive_to?.duration ||
-        null;
+      const driveText = next && ownerAttends(next)
+        ? (locationDrives[next.id]?.duration || next.raw?.ai_context?.drive_to?.duration || null)
+        : null;
       const brief = generateCommandBrief(next, business, driveText ? { driveText } : {});
       if (brief?.speechText) {
         setIsSpeaking(true);
@@ -381,35 +368,36 @@ export default function Home() {
     return { text: `Leave by ${time} ${period}`, urgent: false };
   }
 
+  const ownerRouteSig = ownerTodayJobs.filter(j => j.status === 'Scheduled').map(j => j.id).join(',');
   useEffect(() => {
     // Wait for the business row too — computing with a not-yet-loaded address would
     // bake the town-level fallback into job 1's leg.
-    if (!loading && !bizCtx?.loading && todayJobs.length > 0 && !routesFetchedRef.current) {
-      const scheduledJobs = todayJobs.filter(j => j.status === 'Scheduled');
+    if (!loading && !bizCtx?.loading && ownerTodayJobs.length > 0 && routesFetchedRef.current !== ownerRouteSig) {
+      const scheduledJobs = ownerTodayJobs.filter(j => j.status === 'Scheduled');
       // Chain changed since a leg was computed (earlier job completed/cancelled,
-      // home address edited) — recompute.
+      // home address edited, or a job flipped to owner_attending) — recompute.
+      routesFetchedRef.current = ownerRouteSig;
       if (routeNeedsUpdate(scheduledJobs, homeAddress || DEFAULT_HOME_ADDRESS)) {
-        routesFetchedRef.current = true;
         updateDailyRoutes(scheduledJobs, homeAddress);
       }
     }
-  }, [todayJobs, loading, homeAddress, bizCtx?.loading]);
+  }, [ownerTodayJobs, ownerRouteSig, loading, homeAddress, bizCtx?.loading]);
 
   // Upcoming days (next 7): baseline drive chain from home, so a future job already has
   // a drive estimate before the day arrives. Live GPS only ever applies to today's
   // jobs (fetchLocationDrives), so the owner's phone location never leaks into these.
-  // Each day computes at most once per mount (paid Distance Matrix call) and only when
-  // its stored legs are missing/stale.
+  // Each day computes at most once per mount per owner-job set (paid Distance Matrix call)
+  // and only when its stored legs are missing/stale.
   useEffect(() => {
     if (loading || bizCtx?.loading || !allJobs) return;
     const todayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto' }).format(new Date());
     const home = homeAddress || DEFAULT_HOME_ADDRESS;
     for (const { date, jobs } of groupUpcomingByDay(
-      allJobs.map(j => ({ ...j, start: j.scheduled_at ? new Date(j.scheduled_at) : null })),
+      allJobs.filter(ownerAttends).map(j => ({ ...j, start: j.scheduled_at ? new Date(j.scheduled_at) : null })),
       todayKey,
       7,
     )) {
-      const key = `${date}|${home}`;
+      const key = `${date}|${home}|${jobs.map(j => j.id).join(',')}`;
       if (upcomingRoutesRef.current.has(key)) continue;
       if (!routeNeedsUpdate(jobs, home)) continue;
       upcomingRoutesRef.current.add(key);
@@ -418,22 +406,24 @@ export default function Home() {
   }, [allJobs, loading, homeAddress, bizCtx?.loading]);
 
   useEffect(() => {
-    if (!loading && todayJobs.length > 0 && !locationFetchedRef.current) {
+    if (!loading && ownerTodayJobs.length > 0 && !locationFetchedRef.current) {
       locationFetchedRef.current = true;
       fetchLocationDrives();
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [todayJobs, loading]);
+  }, [ownerTodayJobs, loading]);
 
-  // A job already on today's list moved to a different address (edited elsewhere / on another
-  // device): refetch once so its live drive time is for the new place. Compares id -> address
-  // snapshots, so a job appearing, a status change or the clock ticking never triggers it.
+  // A job on the owner's today list moved to a different address, or a helper job was
+  // flipped to owner_attending: refetch once so its live drive time is populated.
   const addrSnapshotRef = useRef(null);
-  const addrSig = todayJobs.map(j => `${j.id}|${j.address || ''}`).join(';');
+  const addrSig = ownerTodayJobs.map(j => `${j.id}|${j.address || ''}`).join(';');
   useEffect(() => {
     const prev = addrSnapshotRef.current;
-    addrSnapshotRef.current = addressSnapshot(todayJobs);
-    if (prev && locationFetchedRef.current && anyAddressChanged(prev, todayJobs)) fetchLocationDrives();
+    addrSnapshotRef.current = addressSnapshot(ownerTodayJobs);
+    const addedOwnerJob = prev ? ownerTodayJobs.some(j => !(j.id in prev)) : false;
+    if (prev && locationFetchedRef.current && (anyAddressChanged(prev, ownerTodayJobs) || addedOwnerJob)) {
+      fetchLocationDrives();
+    }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [addrSig]);
 
@@ -450,7 +440,7 @@ export default function Home() {
   const [rawLocationDrives, setLocationDrives] = useState({});
   // A live reading is only valid for the address it was computed for: if a job's address changes
   // while Home is open, its entry is ignored (falls back to the stored chain) until a refetch.
-  const locationDrives = freshLiveDrives(rawLocationDrives, todayJobs); // cheap: a few jobs
+  const locationDrives = freshLiveDrives(rawLocationDrives, ownerTodayJobs); // cheap: a few jobs
   const pushSub = usePushSubscription();
   const [notifBannerDismissed, setNotifBannerDismissed] = useState(() =>
     localStorage.getItem('notif-banner-dismissed') === 'true'
@@ -536,7 +526,7 @@ export default function Home() {
   };
 
   const fetchLocationDrives = async () => {
-    const targets = todayJobs.filter(j => j.address && j.end > now && j.status === 'Scheduled');
+    const targets = ownerTodayJobs.filter(j => j.address && j.end > now && j.status === 'Scheduled');
     if (!targets.length) return;
     setLocationLoading(true);
     try {
@@ -1034,9 +1024,7 @@ export default function Home() {
                               <div style={{ fontSize: 13, fontWeight: 700, color: DEEP_ROSE, textTransform: 'uppercase', letterSpacing: '0.5px', marginTop: 3 }}>
                                 {next.service_name}
                               </div>
-                              {next.worker_name && (
-                                <div style={{ fontSize: 11, color: T.inkMuted, marginTop: 3 }}>{getWorkerLabel(business, next.assignee_type)}: {next.worker_name}</div>
-                              )}
+                              <WorkerStatusLine job={next} business={business} T={T} style={{ fontSize: 11, marginTop: 3 }} />
                             </div>
                             <div style={{ flexShrink: 0, textAlign: 'right' }}>
                               <div style={{ fontSize: 17, fontWeight: 700, color: DEEP_ROSE, fontFamily: T.font, letterSpacing: '-0.5px', lineHeight: 1.2, whiteSpace: 'nowrap' }}>
@@ -1067,7 +1055,7 @@ export default function Home() {
                     })()}
 
                     {isNowWindow ? (() => {
-                      const afterNext = todayJobs.find(tj => tj.status === 'Scheduled' && tj.start > next.start && tj.id !== next.id);
+                      const afterNext = ownerTodayJobs.find(tj => tj.status === 'Scheduled' && tj.start > next.start && tj.id !== next.id);
                       const driveToNext = afterNext ? (locationDrives[afterNext.id]?.duration ?? afterNext.ai_context?.drive_to?.duration) : null;
                       if (!afterNext && !driveToNext) return null;
                       return (
@@ -1189,7 +1177,7 @@ export default function Home() {
           <div style={{ marginBottom: 16 }}>
             <SectionLabel color={T.pink} style={{ marginBottom: 8 }}>Coming up today</SectionLabel>
             {todayUpcoming.map(j => {
-              const locDrive = locationDrives[j.id];
+              const locDrive = ownerAttends(j) ? locationDrives[j.id] : null;
               const leaveBy = locDrive ? formatLeaveBy(locDrive.durationValue, j.start, now) : null;
               return (
                 <div key={j.id}>

@@ -45,7 +45,7 @@ export async function getJobDetail(supabase, businessId, jobId) {
     .select(
       'id, client_id, bill_to_client_id, template_id, service_name, scheduled_date, scheduled_time, job_status, payment_status, ' +
         'pricing_type, flat_rate, estimated_hours, actual_duration, additional_costs_json, additional_cost, ' +
-        'additional_cost_notes, tax_enabled, total_amount, job_notes, completion_notes, service_location, ' +
+        'additional_cost_notes, tax_enabled, total_amount, job_notes, completion_notes, service_location, owner_attending, ' +
         'clients!jobs_client_id_fkey(first_name, last_name, phone, phone2, email, street, city, province, postal_code, access_info, notes)',
     )
     .eq('business_id', businessId)
@@ -130,6 +130,7 @@ export async function getJobDetail(supabase, businessId, jobId) {
         notes: job.job_notes || null,
         completion_notes: job.completion_notes || null,
         workers,
+        owner_attending: job.owner_attending ?? null,
         // The place of THIS visit: the service address when the job has one, else the client's.
         visit_address: svcAddress || addressOf(c),
         // Only present when the job has its own location and/or an on-site contact. Separate

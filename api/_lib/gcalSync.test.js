@@ -394,4 +394,33 @@ describe('gcal sync: assigned helper', () => {
     await call(J1, 'upsert');
     expect(evt().summary).toBe('Chores - Ann Rae (Pat Lee)');
   });
+
+  it('helper + owner_attending: true with owner_name appends "(and <ownerName>\'s going too)"', async () => {
+    db.jobs = [{ ...mkJobAnn(J1), owner_attending: true }];
+    db.businesses = [{ id: BIZ, owner_name: 'Alex', ai_profile: {} }];
+    db.workers = [worker(W1, 'Pat Lee', 'staff')];
+    db.job_workers = [assign(J1, W1)];
+    await call(J1, 'upsert');
+    expect(evt().description).toContain("🌟 Wingmom: Pat Lee (and Alex's going too)");
+  });
+
+  it('helper + owner_attending: true without owner_name appends "(+ owner)"', async () => {
+    db.jobs = [{ ...mkJobAnn(J1), owner_attending: true }];
+    db.businesses = [{ id: BIZ, owner_name: null, ai_profile: {} }];
+    db.workers = [worker(W1, 'Pat Lee', 'staff')];
+    db.job_workers = [assign(J1, W1)];
+    await call(J1, 'upsert');
+    expect(evt().description).toContain('🌟 Wingmom: Pat Lee (+ owner)');
+  });
+
+  it('helper + owner_attending: false or null keeps description unchanged', async () => {
+    db.jobs = [{ ...mkJobAnn(J1), owner_attending: false }];
+    db.businesses = [{ id: BIZ, owner_name: 'Alex', ai_profile: {} }];
+    db.workers = [worker(W1, 'Pat Lee', 'staff')];
+    db.job_workers = [assign(J1, W1)];
+    await call(J1, 'upsert');
+    expect(evt().description).toContain('🌟 Wingmom: Pat Lee');
+    expect(evt().description).not.toContain('going too');
+    expect(evt().description).not.toContain('+ owner');
+  });
 });

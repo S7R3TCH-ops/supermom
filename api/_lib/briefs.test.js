@@ -169,4 +169,18 @@ describe('buildDayBriefPrompt', () => {
     expect(prompt).toMatch(/"items"/);
     expect(prompt).toMatch(/"priority"/);
   });
+
+  it('includes assigned_to when a helper is on the job and omits drive_minutes when null', () => {
+    const { prompt } = buildDayBriefPrompt({
+      ownerName: 'Alex',
+      style: 'professional',
+      nowLabel: '9:00 AM',
+      todayJobs: [{
+        job_id: 'job-h', time: '10:00 AM', client_name: 'Pat Doe', service_name: 'Tidy',
+        assigned_to: '🌟 Wingmom: Sam Lee', drive_minutes: null,
+      }],
+    });
+    expect(prompt).toContain('🌟 Wingmom: Sam Lee');
+    expect(prompt).not.toContain('min drive');
+  });
 });

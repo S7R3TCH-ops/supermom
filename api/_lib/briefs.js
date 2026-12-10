@@ -149,6 +149,7 @@ function formatJobLines(jobs) {
     const bits = [];
     bits.push(`${j.time || 'no time set'} — ${j.client_name || 'client'}${j.is_first_visit ? ' (first visit)' : ''}`);
     if (j.service_name) bits.push(j.service_name);
+    if (j.assigned_to) bits.push(j.assigned_to);
     if (typeof j.drive_minutes === 'number') bits.push(`${j.drive_minutes} min drive`);
     if (j.job_notes) bits.push(`open note: ${j.job_notes}`);
     if (j.pending_note) bits.push(`carried note: ${j.pending_note}`);

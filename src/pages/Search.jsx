@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAppTheme } from '../context/AppThemeContext';
 import { useJobDetailSheet } from '../context/JobDetailSheetContext';
-import { useSearchJobs } from '../data/useData';
+import { useSearchJobs, useBusiness } from '../data/useData';
 import { isWrapUpDue } from '../lib/wrapUp';
+import WorkerStatusLine from '../components/ui/WorkerStatusLine';
 
 // Month/day/year parts for the date chip. The old fmtDate returned
 // "Mon, Jul 14" and the chip split on spaces — rendering "MON," + "Jul"
@@ -20,6 +21,7 @@ export default function Search() {
   const { T, mode } = useAppTheme();
   const navigate = useNavigate();
   const { openJob } = useJobDetailSheet();
+  const { business } = useBusiness();
   const [q, setQ] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -177,6 +179,7 @@ export default function Search() {
                     <div style={{ fontFamily: T.font, fontSize: 10.5, color: T.inkMuted, marginTop: 2 }}>
                       {j.client_name || 'Unknown client'}
                     </div>
+                    <WorkerStatusLine job={j} business={business} T={T} />
                   </div>
                   <span style={{
                     background: pillBg,

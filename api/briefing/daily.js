@@ -1,6 +1,8 @@
 import nodemailer from 'nodemailer';
 import { createClient } from '@supabase/supabase-js';
 import { logServerError } from '../_lib/errorLog.js';
+import { ownerAttends } from '../../src/lib/jobOwner.js';
+import { loadWorkersByJob } from '../_lib/jobWorkers.js';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -56,7 +58,7 @@ function buildEmailHtml({ todayJobs, tomorrowJobs, unpaidJobs, todayLabel, tomor
     const timeStr = escapeHtml(endTime ? `${startFmt} – ${formatTime(endTime)}` : startFmt);
     const client = escapeHtml(`${job.clients?.first_name ?? ''} ${job.clients?.last_name ?? ''}`.trim() || 'Unknown Client');
     const service = escapeHtml(job.service_name || '');
-    const drive = job.ai_context?.drive_to?.duration ? `🚗 ${job.ai_context.drive_to.duration} away` : '';
+    const drive = ownerAttends(job) && job.ai_context?.drive_to?.duration ? `🚗 ${job.ai_context.drive_to.duration} away` : '';
     const notes = job.job_notes ? `<div style="font-size:12px;color:#888;margin-top:2px;">${escapeHtml(job.job_notes)}</div>` : '';
     return `
       <tr>
@@ -233,13 +235,15 @@ async function runDailyBriefing({ req, toOverride, res }) {
     // Today's jobs
     const { data: todayJobs, error: todayErr } = await sb
       .from('jobs')
-      .select('id, scheduled_time, service_name, estimated_hours, job_notes, ai_context, clients!jobs_client_id_fkey(first_name, last_name)')
+      .select('id, scheduled_time, service_name, estimated_hours, job_notes, ai_context, owner_attending, clients!jobs_client_id_fkey(first_name, last_name)')
       .eq('business_id', biz.id)
       .eq('scheduled_date', today)
       .not('job_status', 'eq', 'Cancelled')
       .is('deleted_at', null)
       .order('scheduled_time', { ascending: true });
     if (todayErr) throw new Error(`todayJobs query failed for business ${biz.id}: ${todayErr.message}`);
+    const workersByJob = await loadWorkersByJob(sb, biz.id, todayJobs.map(j => j.id));
+    for (const j of todayJobs) j.workers = workersByJob[j.id] ?? [];
 
     // Tomorrow's jobs
     const { data: tomorrowJobs, error: tomorrowErr } = await sb

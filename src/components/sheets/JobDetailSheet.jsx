@@ -1494,7 +1494,7 @@ function SeriesBtn({ onClick, disabled, children, T, mode, muted }) {
 // Replaces the old bullet-dump PrepNoteCard / "Full History" → PrepNoteSheet
 // flow (Stage C of the agentic-brief rebuild, second-brain design doc §4).
 function PrepNoteCard({ job, T, mode, business, priorUnpaid, onOpenClientProfile }) {
-  const driveText = job.ai_context?.drive_to?.duration || null;
+  const driveText = (ownerAttends(job) && job.ai_context?.drive_to?.duration) || null;
   // generateCommandBrief is now the deterministic FACTS + SPEECH builder only
   // (service/time, drive, VIP, access, prefs) — see ai.js. Its bullets are
   // exactly the facts-strip content, no filtering needed here.

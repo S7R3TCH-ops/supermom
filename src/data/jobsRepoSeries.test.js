@@ -189,7 +189,7 @@ describe('updateJob series: only what changed reaches the other visits', () => {
       jobs: [visit(1, money), visit(2, { ...money, additional_costs_json: [{ amount: 25, description: 'Dump fee' }], total_amount: 125, payment_status: 'Paid' })],
       payments: [{ id: 'p1', job_id: 'j2', business_id: 'biz-1', amount: 125, is_void: false }], businesses: [biz], job_templates: [{ id: TPL, business_id: 'biz-1', flat_rate: 100 }],
     });
-    await updateJob('j1', {}, 'all', { money: { pricing_type: 'Flat', rate: 120 }, business: biz });
+    await updateJob('j1', {}, 'all', { money: { rate: 120, rateType: 'Flat' }, business: biz });
     expect(job('j1')).toMatchObject({ flat_rate: 120, total_amount: 120 });
     expect(job('j2')).toMatchObject({ flat_rate: 120, total_amount: 145, additional_cost: 25, payment_status: 'Partial' });
     expect(fake.db.job_templates[0].flat_rate).toBe(120);
@@ -222,6 +222,18 @@ describe('updateJob series: only what changed reaches the other visits', () => {
     expect(job('j3').owner_attending).toBe(true);
     expect(helper('j1')).toBeUndefined();
     expect(helper('j3').worker_id).toBe('w1');
+  });
+
+  it('a tick-only change skips visits without a helper', async () => {
+    fake = createFakeSupabase({ jobs: [visit(1), visit(2), visit(3)], workers: W, job_workers: [jw('j1', 'w1'), jw('j2', 'w2')] });
+    await updateJob('j1', { owner_attending: true }, 'all');
+    expect(['j1', 'j2', 'j3'].map(id => job(id).owner_attending ?? null)).toEqual([true, true, null]);
+  });
+
+  it('refuses a money change while the business settings are missing', async () => {
+    fake = createFakeSupabase({ jobs: [visit(1, money)] });
+    await expect(updateJob('j1', {}, 'all', { money: { rate: 5, rateType: 'Flat' }, business: null })).rejects.toThrow(/business settings/);
+    expect(job('j1').flat_rate).toBe(100);
   });
 
   it('a single save that does not mention the tick leaves it alone', async () => {

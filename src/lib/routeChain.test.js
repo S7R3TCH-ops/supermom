@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { routeNeedsUpdate, groupUpcomingByDay } from './routeChain';
+import { routeNeedsUpdate, groupUpcomingByDay, routeKey } from './routeChain';
 
 const HOME = '1 Test St, Georgetown, ON';
 const leg1 = { from_job_id: null, from_home: HOME };
@@ -47,5 +47,14 @@ describe('groupUpcomingByDay', () => {
     const out = groupUpcomingByDay(jobs, '2026-10-02', 7);
     expect(out.map(d => d.date)).toEqual(['2026-10-03', '2026-10-04']);
     expect(out[1].jobs.map(j => j.id)).toEqual(['d2a', 'd2b']);
+  });
+});
+
+describe('routeKey', () => {
+  const jobs = [{ id: 'a', address: '1 Oak' }, { id: 'b', address: '2 Elm' }];
+  it('changes with home, order, jobs and addresses, and only then', () => {
+    const key = routeKey('Home', jobs);
+    expect(routeKey('Home', jobs.map(j => ({ ...j, status: 'x' })))).toBe(key);
+    for (const other of [routeKey('New home', jobs), routeKey('Home', [...jobs].reverse()), routeKey('Home', jobs.slice(1)), routeKey('Home', [{ ...jobs[0], address: '9 Oak' }, jobs[1]])]) expect(other).not.toBe(key);
   });
 });

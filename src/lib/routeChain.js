@@ -39,3 +39,8 @@ export function groupUpcomingByDay(jobs, todayKey, maxDays = 7) {
     jobs: byDate.get(date).sort((a, b) => a.start - b.start),
   }));
 }
+
+/** Everything a drive chain depends on: home, which jobs (in order) and where they are. */
+export function routeKey(homeAddress, jobs) {
+  return [homeAddress, ...jobs.map(j => `${j.id}:${j.address || ''}`)].join('|');
+}

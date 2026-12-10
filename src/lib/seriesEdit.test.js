@@ -22,10 +22,11 @@ describe('buildSeriesChanges', () => {
     expect(edit({ scheduled_time: '10:30' })).toEqual({ patch: { scheduled_time: '10:30' }, money: null });
   });
   it('a rate change carries its pricing type, and nothing else', () => {
-    expect(edit({ rate: '70' })).toEqual({ patch: {}, money: { pricing_type: 'Hourly', rate: 70 } });
+    expect(edit({ rate: '70' })).toEqual({ patch: {}, money: { rate: 70, rateType: 'Hourly' } });
+    expect(edit({ pricing_type: 'Flat' }).money).toEqual({ pricing_type: 'Flat', rate: 60, rateType: 'Flat' });
   });
   it('clearing the extra costs is a change', () => {
-    expect(edit({ additional_costs_json: [] }).money).toEqual({ additionalCosts: [] });
+    expect(edit({ additional_costs_json: [] }).money).toEqual({ costs: { opened: [{ amount: 10, description: 'Bags' }], edited: [] } });
   });
   it('tells a new helper, a pay change, a paid tick and a removal apart', () => {
     expect(edit({ worker_id: 'w2', worker_pay: '50' }).patch).toEqual({ worker_id: 'w2', worker_pay: 50, owner_attending: false });
@@ -47,7 +48,7 @@ describe('seriesMoneyPatch', () => {
   const visit = { pricing_type: 'Hourly', flat_rate: 60, estimated_hours: 3, additional_costs_json: [{ amount: 25, description: 'Dump fee' }], tax_enabled: false };
 
   it('new rate, own hours and own extra cost, own total', () => {
-    expect(seriesMoneyPatch(visit, { pricing_type: 'Hourly', rate: 70 }, biz)).toMatchObject({
+    expect(seriesMoneyPatch(visit, { rate: 70, rateType: 'Hourly' }, biz)).toMatchObject({
       flat_rate: 70, estimated_hours: 3, subtotal: 210, total_amount: 235, additional_cost: 25,
       additional_costs_json: [{ amount: 25, description: 'Dump fee' }],
     });
@@ -61,6 +62,32 @@ describe('seriesMoneyPatch', () => {
     expect('tax_enabled' in p).toBe(false);
     expect(p.hst_amount).toBeGreaterThan(0);
     expect(seriesMoneyPatch(inherit, { taxEnabled: false }, biz)).toMatchObject({ tax_enabled: false, hst_amount: 0 });
+  });
+});
+
+describe('seriesMoneyPatch: visits that differ', () => {
+  const biz = { tax_enabled: false, hst_rate: 13, hourly_rate: 60 };
+  const flat = { pricing_type: 'Flat', flat_rate: 200, estimated_hours: 3, additional_costs_json: [] };
+  const cost = (amount, description) => ({ amount, description });
+  const costsAfter = (own, opened, edited) => seriesMoneyPatch({ ...flat, additional_costs_json: own }, { costs: { opened, edited } }, biz).additional_costs_json;
+
+  it('an hourly rate change leaves a flat-fee visit alone; switching the type switches it', () => {
+    expect(seriesMoneyPatch(flat, { rate: 70, rateType: 'Hourly' }, biz)).toMatchObject({ pricing_type: 'Flat', flat_rate: 200, total_amount: 200 });
+    expect(seriesMoneyPatch(flat, { pricing_type: 'Hourly', rate: 70, rateType: 'Hourly' }, biz)).toMatchObject({ pricing_type: 'Hourly', flat_rate: 70, total_amount: 210 });
+  });
+  it('an added cost joins the visit\'s own costs, once even if saved twice', () => {
+    const once = costsAfter([cost(25, 'Dump')], [], [cost(10, 'Bags')]);
+    expect(once).toEqual([cost(25, 'Dump'), cost(10, 'Bags')]);
+    expect(costsAfter(once, [], [cost(10, 'Bags')])).toEqual(once);
+  });
+  it('a changed or removed cost only touches visits that have it', () => {
+    expect(costsAfter([cost(25, 'Dump'), cost(10, 'Bags')], [cost(10, 'Bags')], [cost(15, 'Bags')])).toEqual([cost(25, 'Dump'), cost(15, 'Bags')]);
+    expect(costsAfter([cost(25, 'Dump')], [cost(10, 'Bags')], [cost(15, 'Bags')])).toEqual([cost(25, 'Dump')]);
+    expect(costsAfter([cost(25, 'Dump'), cost(10, 'Bags')], [cost(10, 'Bags')], [])).toEqual([cost(25, 'Dump')]);
+  });
+  it('the edited visit gets exactly what the form shows', () => {
+    const list = [cost(10, 'Bags'), cost(10, 'Bags')];
+    expect(seriesMoneyPatch(flat, { costs: { opened: [], edited: list } }, biz, true).additional_costs_json).toEqual(list);
   });
 });
 

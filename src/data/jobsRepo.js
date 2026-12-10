@@ -413,14 +413,17 @@ export async function updateJob(id, patch, seriesAction = 'this', series = {}) {
   if (targetErr) throw targetErr;
 
   const { money = null, business = null } = series;
+  // Without the business row, tax would be worked out as zero.
+  if (money && !business) throw new Error('Still loading your business settings. Try again in a moment.');
   const changesWorkers = hasWorkerReassignment || worker_pay !== undefined || worker_paid !== undefined;
-  const currentWorkers = changesWorkers ? await fetchJobWorkersForJobs(targetJobs.map(j => j.id), businessId) : {};
+  const currentWorkers = changesWorkers || 'owner_attending' in patch ? await fetchJobWorkersForJobs(targetJobs.map(j => j.id), businessId) : {};
   // Another visit whose helper was already paid keeps that helper (and its "I'm going too").
   const keepsPaidHelper = (jobId) => jobId !== id && !!currentWorkers[jobId]?.[0]?.paid;
 
   const data = await Promise.all(targetJobs.map(async (tj) => {
-    const jobPatch = { ...seriesPatchBase, ...(money ? seriesMoneyPatch(tj, money, business) : {}) };
-    if (hasWorkerReassignment && keepsPaidHelper(tj.id)) delete jobPatch.owner_attending;
+    const jobPatch = { ...seriesPatchBase, ...(money ? seriesMoneyPatch(tj, money, business, tj.id === id) : {}) };
+    // The tick belongs to a visit with a helper: a tick-only change skips visits without one.
+    if (hasWorkerReassignment ? keepsPaidHelper(tj.id) : !currentWorkers[tj.id]) delete jobPatch.owner_attending;
     // An edited note is a new note: reopen it on visits where the old one was marked Done.
     if ('job_notes' in seriesPatchBase && tj.notes_resolved_at
       && (seriesPatchBase.job_notes || '') !== (tj.job_notes || '')) {
@@ -448,7 +451,10 @@ export async function updateJob(id, patch, seriesAction = 'this', series = {}) {
     // Same backstop as a single save: new totals can change Paid / Partial.
     if (money) updated.payment_status = await rederivePaymentStatus(tj.id);
     return updated;
-  }));
+  })).catch((err) => {
+    // Visits are separate writes, so some may be done. Saving again is safe: it repeats the same change.
+    throw new Error(`Not every visit was saved. Tap Save again. (${err.message})`);
+  });
 
   assertWrote(data, 'updateJob:series');
 

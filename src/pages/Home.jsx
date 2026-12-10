@@ -10,7 +10,7 @@ import { usePostJobSheet } from '../context/PostJobSheetContext';
 import { useFinanceDetailSheet } from '../context/FinanceDetailSheetContext';
 import { generateCommandBrief, speakBrief, stopSpeaking } from '../data/ai';
 import { updateDailyRoutes, DEFAULT_HOME_ADDRESS } from '../lib/maps';
-import { routeNeedsUpdate, groupUpcomingByDay } from '../lib/routeChain';
+import { routeKey, routeNeedsUpdate, groupUpcomingByDay } from '../lib/routeChain';
 import { getBriefingMessage } from '../lib/briefingMessages';
 import { selectHomeDay } from '../lib/homeSelection';
 import { ownerAttends } from '../lib/jobOwner';
@@ -368,7 +368,7 @@ export default function Home() {
     return { text: `Leave by ${time} ${period}`, urgent: false };
   }
 
-  const ownerRouteSig = ownerTodayJobs.filter(j => j.status === 'Scheduled').map(j => j.id).join(',');
+  const ownerRouteSig = routeKey(homeAddress || DEFAULT_HOME_ADDRESS, ownerTodayJobs.filter(j => j.status === 'Scheduled'));
   useEffect(() => {
     // Wait for the business row too — computing with a not-yet-loaded address would
     // bake the town-level fallback into job 1's leg.
@@ -376,7 +376,7 @@ export default function Home() {
       const scheduledJobs = ownerTodayJobs.filter(j => j.status === 'Scheduled');
       // Chain changed since a leg was computed (earlier job completed/cancelled,
       // home address edited, or a job flipped to owner_attending) — recompute.
-      // At most one (paid) update per set of jobs.
+      // At most one (paid) update per route key.
       if (routeNeedsUpdate(scheduledJobs, homeAddress || DEFAULT_HOME_ADDRESS)) {
         routesFetchedRef.current = ownerRouteSig;
         updateDailyRoutes(scheduledJobs, homeAddress);
@@ -387,7 +387,7 @@ export default function Home() {
   // Upcoming days (next 7): baseline drive chain from home, so a future job already has
   // a drive estimate before the day arrives. Live GPS only ever applies to today's
   // jobs (fetchLocationDrives), so the owner's phone location never leaks into these.
-  // Each day computes at most once per mount per owner-job set (paid Distance Matrix call)
+  // Each day computes at most once per mount per route key (paid Distance Matrix call)
   // and only when its stored legs are missing/stale.
   useEffect(() => {
     if (loading || bizCtx?.loading || !allJobs) return;
@@ -398,7 +398,7 @@ export default function Home() {
       todayKey,
       7,
     )) {
-      const key = `${date}|${home}|${jobs.map(j => j.id).join(',')}`;
+      const key = `${date}|${routeKey(home, jobs)}`;
       if (upcomingRoutesRef.current.has(key)) continue;
       if (!routeNeedsUpdate(jobs, home)) continue;
       upcomingRoutesRef.current.add(key);
@@ -414,17 +414,15 @@ export default function Home() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ownerTodayJobs, loading]);
 
-  // A job on the owner's today list moved to a different address, or a helper job was
-  // flipped to owner_attending: refetch once so its live drive time is populated.
+  // A job already on the owner's list today moved to a different address (edited elsewhere / on
+  // another device): refetch once so its live drive time is for the new place. Compares id -> address
+  // snapshots, so a job appearing, a status change or the clock ticking never triggers it.
   const addrSnapshotRef = useRef(null);
   const addrSig = ownerTodayJobs.map(j => `${j.id}|${j.address || ''}`).join(';');
   useEffect(() => {
     const prev = addrSnapshotRef.current;
     addrSnapshotRef.current = addressSnapshot(ownerTodayJobs);
-    const addedOwnerJob = prev ? ownerTodayJobs.some(j => !(j.id in prev)) : false;
-    if (prev && locationFetchedRef.current && (anyAddressChanged(prev, ownerTodayJobs) || addedOwnerJob)) {
-      fetchLocationDrives();
-    }
+    if (prev && locationFetchedRef.current && anyAddressChanged(prev, ownerTodayJobs)) fetchLocationDrives();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [addrSig]);
 

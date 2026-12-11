@@ -149,13 +149,13 @@ PWA manifest lives in `vite.config.js` (VitePWA plugin); icons have `#FC4693` pi
 
 ## Current version: 0.13.132 - Dec 10, 2026 (Finance: helper pay in chart, pay still owed, CSV adds up; ships with v0.13.131)
 
-**v0.13.132** (**NOT pushed**, branch `claude/release-131-132`; ships in one push with v0.13.131; no migration). Full: `docs/changelog/v0.13.132.md`.
+**v0.13.132** (**LIVE** on origin/main `62a0d6a`, pushed 2026-12-11 with v0.13.131; no migration). Full: `docs/changelog/v0.13.132.md`.
 - **All Finance page sums live in `src/lib/financeSummary.js`** (tested). Don't put sums back in `Finance.jsx`.
 - "Still owed to your team" covers all jobs on purpose, not the selected period.
 
 ### Previous: 0.13.131 - Dec 10, 2026 (Statler mark-paid records only what is owed)
 
-**v0.13.131** (**NOT pushed**, ships with v0.13.132; no migration). Full: `docs/changelog/v0.13.131.md`.
+**v0.13.131** (**LIVE** on origin/main `62a0d6a`, pushed 2026-12-11 with v0.13.132; no migration). Full: `docs/changelog/v0.13.131.md`.
 - **`supermom_mark_paid` records total minus earlier non-void payments**, never the full total, and the result tells Statler the amount. Any new server payment path must do the same.
 
 ### Previous: 0.13.130 - Dec 10, 2026 (recurring date change, code cleanup)

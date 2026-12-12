@@ -743,9 +743,9 @@ export default function Home() {
         )}
 
         {/* Job-alerts (push) permission banner — shown once until dismissed.
-            Hidden for super-admin accounts (role 'admin'): push_subscriptions'
-            RLS requires business_id = my_business_id(), which is NULL for an
-            unlinked admin row — Joel QAs via the Bright Path owner account
+            Hidden for super-admin accounts (role 'admin'): the
+            claim_push_subscription RPC raises when my_business_id() is NULL,
+            which it is for an unlinked admin row — Joel QAs via the Bright Path owner account
             instead (jlundie+supermom-qa@gmail.com), same as v0.13.69. */}
         {authCtx?.profile?.role !== 'admin' && pushSub.permission === 'default' && !notifBannerDismissed && (
           <div style={{

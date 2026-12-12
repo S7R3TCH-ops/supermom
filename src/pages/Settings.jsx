@@ -633,8 +633,8 @@ export default function Settings() {
         </div>
 
         {/* Job alerts (lockscreen push). Hidden for super-admin accounts —
-            push_subscriptions' RLS requires a business scope Joel's unlinked
-            admin row doesn't have; QA via the Bright Path owner account. */}
+            the claim_push_subscription RPC raises without a business, and Joel's
+            unlinked admin row has none; QA via the Bright Path owner account. */}
         {profile?.role !== 'admin' && (
           <>
             <SectionLabel>Job alerts</SectionLabel>

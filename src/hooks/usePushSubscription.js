@@ -1,7 +1,12 @@
 // Web Push subscription lifecycle for the lockscreen job-notifications
 // feature (leave-time + wrap-up alerts). Only *dispatch* needs the VAPID
-// private key (api/reminders/[action].js) — the subscribe write here is a
-// plain client-side RLS insert, same pattern as client_requests/error_logs.
+// private key (api/reminders/[action].js). The subscribe write goes through
+// the SECURITY DEFINER RPC claim_push_subscription (migration
+// 20261212012636): it takes user_id/business_id from the session and can
+// reclaim an endpoint row that belongs to another user. A plain
+// .upsert(onConflict: 'endpoint') could not: Postgres checks the existing
+// row against the SELECT policy, so a device switching accounts hit an RLS
+// error (error_logs push-subscribe-upsert, Oct 2 to Dec 10 2026).
 //
 // Design: second-brain/00-inbox/2026-09-18-supermom-lockscreen-notifications-design.md §2.4.
 
@@ -30,18 +35,14 @@ async function upsertSubscription(sub) {
   // shape sw.js's pushsubscriptionchange handler now posts (a live
   // PushSubscription isn't structured-cloneable across postMessage).
   const json = typeof sub.toJSON === 'function' ? sub.toJSON() : sub;
-  const { error } = await supabase.from('push_subscriptions').upsert(
-    {
-      user_id: user.id,
-      business_id: businessId,
-      endpoint: json.endpoint,
-      p256dh: json.keys?.p256dh,
-      auth: json.keys?.auth,
-      user_agent: navigator.userAgent,
-      last_seen_at: new Date().toISOString(),
-    },
-    { onConflict: 'endpoint' }
-  );
+  // Every key is sent, null when missing: supabase-js drops undefined keys,
+  // and PostgREST picks the function by the argument names it receives.
+  const { error } = await supabase.rpc('claim_push_subscription', {
+    p_endpoint: json.endpoint ?? null,
+    p_p256dh: json.keys?.p256dh ?? null,
+    p_auth: json.keys?.auth ?? null,
+    p_user_agent: navigator.userAgent ?? null,
+  });
   if (error) logClientError(error, { type: 'push-subscribe-upsert' });
 }
 

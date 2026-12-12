@@ -75,7 +75,7 @@ React (Vite), Supabase (Auth + Postgres), Vercel, React Context state, inline st
 | `error_logs` | Client + server error capture (source, severity, message, stack, context). Append-only, admin-viewable in Admin page. Migration run 2026-07-15. |
 | `client_requests` | In-app bug/idea intake from Sandra (`kind`, `title`, `body`, `context` jsonb, `status`). `notified_at`/`exported_at` track the email-Joel + pull-to-second-brain pipeline. **`admin_notes` is CLIENT-VISIBLE** (v0.13.77) — renders as "Joel's reply" in the owner's My requests sheet; never put private triage notes there. Migration `20260918010000_add_client_requests.sql`. |
 | `request_messages` | Message thread per client request (`request_id`, `business_id`, `author_role`, `author_id`, `body`). Auto-reopens `done` request to `triaged` on owner reply via trigger `trg_reopen_request_on_owner_reply`. Migration `20260927060000_add_request_messages.sql` — **live** (confirmed 2026-09-30). |
-| `push_subscriptions` | One row per (user, device/browser) Web Push subscription — `endpoint`/`p256dh`/`auth`, written client-side (RLS insert). `fail_count`/`last_success_at` drive the dead-subscription cleanup in the sweep. Migration `20260918030000_add_push_notifications.sql` **is live**. **RLS fix `20260928070000_fix_push_subscriptions_reclaim.sql`** (2026-09-28, **live**, confirmed 2026-09-30) — splits the old `FOR ALL` modify policy into insert/update/delete; update's `USING` no longer requires the *existing* row's `user_id` to match, so a device re-subscribing under a different logged-in user (no prior unsubscribe) can reclaim its row instead of 401ing. |
+| `push_subscriptions` | One row per (user, device/browser) Web Push subscription — `endpoint`/`p256dh`/`auth`. `fail_count`/`last_success_at` drive the dead-subscription cleanup in the sweep. Migration `20260918030000_add_push_notifications.sql` **is live**. **Written only through the SECURITY DEFINER RPC `claim_push_subscription(p_endpoint, p_p256dh, p_auth, p_user_agent)`** (migration `20261212012636_fix_push_subscription_reclaim_v2.sql`, live in DB 2026-12-11; client switched in v0.13.133): user/business come from the session, and it reclaims an endpoint row owned by another user. Update policy is owner-only again. The 2026-09-28 `20260928070000_fix_push_subscriptions_reclaim.sql` did NOT fix the reclaim (an upsert's ON CONFLICT checks the existing row against the SELECT policy); never go back to a client-side `.upsert` on this table. |
 | `push_log` | One row per dispatched leave/wrap-up push alert — `kind`, `job_start_at` (reschedule-safe dedupe key), `title`/`body` (exactly what was sent), `sent_count`/`failed_count`. `UNIQUE (job_id, kind, job_start_at)` is also the sweep's double-send guard (claimed via insert before sending). Same migration as `push_subscriptions` — **live**. |
 | `ai_briefs` | Cached AI-generated day/client briefs — `content` jsonb is the parsed model output, `inputs_hash` (sha256 of the canonicalised input) skips regeneration when nothing changed, `kind` ('day'/'client') deliberately has no check constraint (handler-validated, code-only to extend). `UNIQUE (business_id, kind, subject_id)`. Migration `20260918050000_add_ai_briefs.sql` — **live** (run in prod by Joel 2026-09-18, per commit `de85446`). |
 | `storage.job-assets` | Private bucket for job photos and voice notes. |
@@ -147,7 +147,13 @@ PWA manifest lives in `vite.config.js` (VitePWA plugin); icons have `#FC4693` pi
 ---
 
 
-## Current version: 0.13.132 - Dec 10, 2026 (Finance: helper pay in chart, pay still owed, CSV adds up; ships with v0.13.131)
+## Current version: 0.13.133 - Dec 11, 2026 (push subscribe via RPC, lock-steal noise off)
+
+**v0.13.133** (**NOT pushed**, branch `claude/push-sub-claim-rpc`; DB half already live: migrations `20261212012636` + `20261212012641` applied 2026-12-11 by Claude Duet, recorded in `schema_migrations`, nothing to run). Full: `docs/changelog/v0.13.133.md`.
+- Push subscribe calls `claim_push_subscription` (see `push_subscriptions` row). Not phone-checked.
+- `isIgnorableRejection` in `src/lib/errorTracking.js` drops the supabase-js auth "Lock broken" AbortError from `error_logs`.
+
+### Previous: 0.13.132 - Dec 10, 2026 (Finance: helper pay in chart, pay still owed, CSV adds up; ships with v0.13.131)
 
 **v0.13.132** (**LIVE** on origin/main `62a0d6a`, pushed 2026-12-11 with v0.13.131; no migration). Full: `docs/changelog/v0.13.132.md`.
 - **All Finance page sums live in `src/lib/financeSummary.js`** (tested). Don't put sums back in `Finance.jsx`.

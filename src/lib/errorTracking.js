@@ -23,6 +23,14 @@ export async function logClientError(error, context = {}) {
   }
 }
 
+// supabase-js auth holds a browser lock around session reads. When a call
+// holds it too long (slow network, two tabs), the next call takes it over
+// and the first rejects with this AbortError. Nothing breaks, so it is not
+// worth an error_logs row.
+export function isIgnorableRejection(reason) {
+  return reason?.name === 'AbortError' && /Lock broken/.test(String(reason?.message ?? ''));
+}
+
 // Catches genuinely unhandled errors — the ones Sandra hits without a
 // toast.error ever firing, so nobody hears about them unless she happens
 // to mention it. Install once at app startup.
@@ -31,6 +39,7 @@ export function installGlobalErrorTracking() {
     logClientError(event.error ?? new Error(event.message), { type: 'window.onerror' });
   });
   window.addEventListener('unhandledrejection', (event) => {
+    if (isIgnorableRejection(event.reason)) return;
     logClientError(event.reason, { type: 'unhandledrejection' });
   });
 }
